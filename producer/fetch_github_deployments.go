@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -22,7 +23,7 @@ const maxDeploymentStatuses = 20
 // runs exist) and attaches normalized rows, correlated environment observations,
 // and warnings to window. A 403/404 refusal is the documented optional-permission
 // shape: run facts stay committed with an explicit permission warning.
-func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedTarget, token string, window *Window) error {
+func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedTarget, token, repoHTMLURL string, window *Window) error {
 	addWarning := func(w WarningEvidence) {
 		if len(window.Evidences) > 0 {
 			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, w)
@@ -30,7 +31,7 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 		}
 		window.Warnings = append(window.Warnings, w)
 	}
-	deployments, truncated, err := c.fetchDeploymentPage(ctx, target, token)
+	deploymentPage, err := c.fetchDeploymentPage(ctx, target, token)
 	if err != nil {
 		var httpErr HTTPError
 		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
@@ -43,12 +44,13 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 		}
 		return classifyHTTPError(err)
 	}
-	repoEvidence := RepositoryEvidence{
-		FullName: strings.Trim(strings.TrimSpace(target.Repository), "/"),
-		HTMLURL:  strings.TrimSpace(target.SourceURI),
+	if deploymentPage.LinkRejected {
+		addWarning(linkRejectedWarning("deployments"))
 	}
-	rows := make([]DeploymentEvidence, 0, len(deployments))
-	for index, deployment := range deployments {
+	truncated := deploymentPage.Truncated
+	repoEvidence := deploymentRepositoryEvidence(target, repoHTMLURL, window)
+	rows := make([]DeploymentEvidence, 0, len(deploymentPage.Items))
+	for index, deployment := range deploymentPage.Items {
 		if ctx.Err() != nil {
 			truncated = true
 			break
@@ -65,7 +67,7 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 			})
 			continue
 		}
-		statuses, statusesPartial, err := c.fetchDeploymentStatuses(ctx, target, token, deploymentID)
+		statusPage, err := c.fetchDeploymentStatuses(ctx, target, token, deploymentID)
 		if err != nil {
 			var httpErr HTTPError
 			if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
@@ -78,7 +80,10 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 			}
 			return classifyHTTPError(err)
 		}
-		normalized, err := normalizeGitHubDeployment(deployment, statuses)
+		if statusPage.LinkRejected {
+			addWarning(linkRejectedWarning("deployment:" + deploymentID + ":statuses"))
+		}
+		normalized, err := normalizeGitHubDeployment(deployment, statusPage.Items)
 		if err != nil {
 			return &RetryableError{Cause: err}
 		}
@@ -86,7 +91,7 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 			normalized[i].Repository = repoEvidence
 		}
 		rows = append(rows, normalized...)
-		if statusesPartial {
+		if statusPage.Truncated {
 			addWarning(WarningEvidence{
 				Key:     "deployment:" + deploymentID + ":statuses:partial",
 				Reason:  "deployment_statuses_truncated",
@@ -110,53 +115,89 @@ func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedT
 	return nil
 }
 
-func (c GitHubClient) fetchDeploymentPage(ctx context.Context, target ResolvedTarget, token string) ([]map[string]any, bool, error) {
+// deploymentRepositoryEvidence returns the repository identity deployments
+// carry so ci.deployment_event joins the exact repository_id and
+// provider_repository_id that ci.run and ci.pipeline_definition carry. When
+// runs exist the first run's provider-reported repository is reused verbatim
+// (an empty one makes both sides fall back identically). With zero runs the
+// provider-reported repoHTMLURL from org discovery wins; otherwise the host
+// derives from api_base_url, never from the source_uri default, which is
+// always github.com.
+func deploymentRepositoryEvidence(target ResolvedTarget, repoHTMLURL string, window *Window) RepositoryEvidence {
+	if window != nil && len(window.Evidences) > 0 {
+		return window.Evidences[0].Repository
+	}
+	fullName := strings.Trim(strings.TrimSpace(target.Repository), "/")
+	return RepositoryEvidence{
+		FullName: fullName,
+		HTMLURL:  firstNonBlank(strings.TrimSpace(repoHTMLURL), apiDerivedRepositoryURL(target.APIBaseURL, fullName)),
+	}
+}
+
+// apiDerivedRepositoryURL builds the repository web URL from api_base_url:
+// api.github.com -> github.com, api.<tenant>.ghe.com -> <tenant>.ghe.com, and
+// a GitHub Enterprise Server base (https://<host>/api/v3) keeps <host>. An
+// unparseable base falls back to github.com.
+func apiDerivedRepositoryURL(apiBaseURL, fullName string) string {
+	host := "github.com"
+	if parsed, err := url.Parse(strings.TrimSpace(apiBaseURL)); err == nil && parsed.Host != "" {
+		host = canonicalProviderHost(ProviderGitHubActions, parsed.Host)
+	}
+	return "https://" + host + "/" + strings.Trim(strings.TrimSpace(fullName), "/")
+}
+
+func (c GitHubClient) fetchDeploymentPage(ctx context.Context, target ResolvedTarget, token string) (pageResult, error) {
 	bound := effectiveBound(target.MaxDeployments, 10)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/repos/"+target.Repository+"/deployments",
 		map[string]string{"per_page": strconv.Itoa(clampPerPage(bound))})
 	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return pageResult{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
 	return c.fetchPaginatedArray(ctx, target.APIBaseURL, token, endpoint, bound, "fetch github deployments")
 }
 
-func (c GitHubClient) fetchDeploymentStatuses(ctx context.Context, target ResolvedTarget, token, deploymentID string) ([]map[string]any, bool, error) {
+func (c GitHubClient) fetchDeploymentStatuses(ctx context.Context, target ResolvedTarget, token, deploymentID string) (pageResult, error) {
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/repos/"+target.Repository+"/deployments/"+deploymentID+"/statuses",
 		map[string]string{"per_page": strconv.Itoa(clampPerPage(maxDeploymentStatuses))})
 	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return pageResult{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
 	return c.fetchPaginatedArray(ctx, target.APIBaseURL, token, endpoint, maxDeploymentStatuses, "fetch github deployment statuses")
 }
 
-func (c GitHubClient) fetchPaginatedArray(ctx context.Context, baseURL, token, endpoint string, bound int, op string) ([]map[string]any, bool, error) {
-	var all []map[string]any
+// fetchPaginatedArray follows RFC 8288 rel="next" links over bare JSON array
+// endpoints up to bound items. A page that exactly fills bound with no next
+// link is complete, not truncated; a refused Link target sets LinkRejected.
+func (c GitHubClient) fetchPaginatedArray(ctx context.Context, baseURL, token, endpoint string, bound int, op string) (pageResult, error) {
+	var result pageResult
 	visited := map[string]bool{endpoint: true}
-	for page := 0; page < maxPaginationPages && endpoint != "" && len(all) < bound; page++ {
+	for page := 0; page < maxPaginationPages && endpoint != "" && len(result.Items) < bound; page++ {
 		if page > 0 && ctx.Err() != nil {
-			return all, true, nil
+			result.Truncated = true
+			return result, nil
 		}
 		var items []map[string]any
 		headers, err := c.getJSONWithHeaders(ctx, token, endpoint, &items)
 		if err != nil {
-			return nil, false, fmt.Errorf("%s: %w", op, err)
+			return pageResult{}, fmt.Errorf("%s: %w", op, err)
 		}
-		remaining := bound - len(all)
+		remaining := bound - len(result.Items)
 		if len(items) > remaining {
-			all = append(all, items[:remaining]...)
-			return all, true, nil
+			result.Items = append(result.Items, items[:remaining]...)
+			result.Truncated = true
+			return result, nil
 		}
-		all = append(all, items...)
+		result.Items = append(result.Items, items...)
 		next, linkErr := nextPageURL(baseURL, headers, visited)
 		if linkErr != nil {
-			return all, true, nil
-		}
-		if next != "" && len(all) >= bound {
-			return all, true, nil
+			result.Truncated = true
+			result.LinkRejected = true
+			return result, nil
 		}
 		endpoint = next
 	}
-	return all, endpoint != "" || len(all) == bound, nil
+	result.Truncated = endpoint != ""
+	return result, nil
 }

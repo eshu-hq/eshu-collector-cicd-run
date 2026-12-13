@@ -10,14 +10,18 @@ At runtime this collector reads target configuration from `request.Config` (`tar
 | --- | --- |
 | `provider` | `github_actions` (default when omitted) or `gitlab_ci` |
 | `scope_id` | The claim scope this target serves; part of every stored fact key, so choose it once and keep it |
-| `repository` | The `owner/repo` (GitHub) or project path (GitLab) to read |
+| `repository` | The `owner/repo` (GitHub) or project path (GitLab) to read. On GitHub, `owner/*` is shorthand for organization discovery of `owner` |
+| `organization` (alias `org` on `request.Config`) | GitHub only. Read every repository in this organization instead of one `repository`, most recently pushed first. `allowed_repositories` still filters the discovered list |
+| `max_repositories` | GitHub organization discovery only. The most repositories one claim reads. Default 100, hard cap 500, `0` means "use the default". A cut listing emits an `org_repositories_truncated` warning |
 | `auth_mode` | `token_env` (default), `host_minted`, or `github_app`. See Credentials below |
 | `token_env` | For `token_env` targets: name of the environment variable holding the token |
 | `github_app_id_env`, `github_app_installation_id_env`, `github_app_private_key_env` | For `github_app` targets only: names of the variables holding the App ID, installation ID, and private key |
-| `allowed_repositories` | The only repositories this target may read |
-| `api_base_url` | Provider API address, for example `https://api.github.com` |
+| `allowed_repositories` | The only repositories this target may read. Entries are `owner/repo`, `owner/*`, or a bare repository name |
+| `api_base_url` | Provider API address, for example `https://api.github.com`, `https://api.<tenant>.ghe.com`, or `https://<host>/api/v3` for GitHub Enterprise Server. When a window has no runs, deployment facts take their repository host from this address, so `repository_id` matches the runs other windows report |
 | `max_runs`, `max_jobs`, `max_artifacts`, `max_deployments` | Window sizes. Defaults: 10 runs, 30 jobs, 30 artifacts, 10 deployments. Hard caps: 100, 500, 500, 100. `0` means "use the default". (`max_artifacts` is ignored for GitLab) |
-| `source_uri` | Optional provenance address recorded on facts |
+| `source_uri` | Optional provenance address recorded on facts. It never decides a deployment's `repository_id` |
+
+Windows count as cut short only when the provider says more exists: a `rel="next"` link remains, a page held more than the bound, or a time or page limit stopped the walk. A page that exactly fills the bound with no next link is complete. A `rel="next"` link pointing anywhere other than `api_base_url`'s scheme and host is refused and reported as a `pagination_link_rejected` warning. When the claim deadline stops organization discovery partway, the partial result carries a `deadline_margin_reached` warning, not `rate_limited`.
 
 `host_token_file` was removed. Setting it in any mode fails at load, with guidance to use `host_minted` instead. Credential shapes never mix on one target. Mixed or unknown shapes fail at load, naming the env reference but never its value. Keep the request and result caps (64 MiB each) in step with the host's `process.stdout_limit_bytes` and `config.limits.maxResultBytes`, as the example shows.
 

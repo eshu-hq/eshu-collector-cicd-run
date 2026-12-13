@@ -76,6 +76,7 @@ func TestFetchGitHubLiveTriggersAndEnvironmentObservations(t *testing.T) {
 	}
 
 	triggers := map[string]string{}
+	referenced := map[string]string{}
 	environments := map[string]string{}
 	for _, fact := range result.Facts {
 		env := factschema.Envelope{FactKind: fact.Kind, SchemaVersion: fact.SchemaVersion, Payload: fact.Payload}
@@ -86,6 +87,16 @@ func TestFetchGitHubLiveTriggersAndEnvironmentObservations(t *testing.T) {
 				t.Fatalf("DecodeCICDTriggerEdge() error = %v", err)
 			}
 			triggers[decoded.RunID+":"+*decoded.TriggerKind] = *decoded.SourceRunID
+		case KindRun:
+			decoded, err := factschema.DecodeCICDRun(env)
+			if err != nil {
+				t.Fatalf("DecodeCICDRun() error = %v", err)
+			}
+			for _, ref := range decoded.ReferencedWorkflows {
+				if ref.Path != nil {
+					referenced[decoded.RunID] = *ref.Path
+				}
+			}
 		case KindEnvironmentObservation:
 			decoded, err := factschema.DecodeCICDEnvironmentObservation(env)
 			if err != nil {
@@ -106,8 +117,11 @@ func TestFetchGitHubLiveTriggersAndEnvironmentObservations(t *testing.T) {
 	if got := triggers["1002:workflow_run"]; got != "1001" {
 		t.Errorf("workflow_run trigger for run 1002 = %q, want upstream 1001 (triggers=%v)", got, triggers)
 	}
-	if got := triggers["1001:workflow_call"]; got != "example/shared/.github/workflows/reusable.yml@v1" {
-		t.Errorf("workflow_call trigger for run 1001 = %q, want reusable workflow ref (triggers=%v)", got, triggers)
+	if got, ok := triggers["1001:workflow_call"]; ok {
+		t.Errorf("workflow_call trigger for run 1001 = %q, want none: referenced_workflows stay on ci.run (triggers=%v)", got, triggers)
+	}
+	if got := referenced["1001"]; got != "example/shared/.github/workflows/reusable.yml@v1" {
+		t.Errorf("ci.run 1001 referenced_workflows path = %q, want the reusable workflow reference", got)
 	}
 	if got := environments["1002:2002:production"]; got != "success" {
 		t.Errorf("job-linked production env = %q, want success (envs=%v)", got, environments)
@@ -189,19 +203,20 @@ func TestNormalizeGitHubExplicitTriggerFields(t *testing.T) {
 		t.Errorf("Environments = %+v, want single deduplicated production entry", evs[0].Environments)
 	}
 
-	// Trigger normalization edge cases: non-map trigger item, ref without @, duplicate triggers.
+	// Trigger normalization edge cases: non-map trigger items are skipped
+	// and referenced workflows never become trigger edges.
 	trigs := normalizeGitHubRunTriggers(map[string]any{
 		"triggers": []any{"bad-item"},
-	}, []ReferencedWorkflowEvidence{
-		{Path: ""},
-		{Path: "org/repo/.github/workflows/ci.yml", SHA: "abc123"},
-		{Path: "org/repo/.github/workflows/ci.yml", SHA: "abc123"},
+		"referenced_workflows": []any{
+			map[string]any{"path": "org/repo/.github/workflows/ci.yml", "sha": "abc123"},
+		},
 	})
-	if len(trigs) != 1 || trigs[0].SourceRunID != "org/repo/.github/workflows/ci.yml@abc123" {
-		t.Errorf("normalizeGitHubRunTriggers(edges) = %+v", trigs)
+	if len(trigs) != 0 {
+		t.Errorf("normalizeGitHubRunTriggers(edges) = %+v, want none", trigs)
 	}
 
-	// correlateGitHubRunTriggers skips empty SHA, same workflow, and falls back to workflow_run candidate.
+	// correlateGitHubRunTriggers skips empty SHA and same workflow, and links
+	// the single remaining same-SHA candidate.
 	corrEvs := []Evidence{
 		{RunID: "1", Event: "workflow_run", CommitSHA: ""},
 		{RunID: "2", Event: "workflow_run", WorkflowID: "w1", CommitSHA: fetchTestSHA, Repository: RepositoryEvidence{FullName: "o/r"}},

@@ -23,6 +23,16 @@ type discoveredRepo struct {
 	HTMLURL  string
 }
 
+// orgRepoPage is the bounded result of organization repository discovery.
+type orgRepoPage struct {
+	// Repos holds at most max_repositories discovered repositories.
+	Repos []discoveredRepo
+	// Truncated reports that more repositories exist beyond Repos.
+	Truncated bool
+	// LinkRejected reports a refused cross-origin pagination Link target.
+	LinkRejected bool
+}
+
 // targetOrganization returns the GitHub organization name when target is
 // configured for org-wide discovery (either explicit Organization or a
 // "org/*" repository wildcard).
@@ -70,22 +80,25 @@ func repoAllowed(fullName string, allowed []string) bool {
 }
 
 func (c GitHubClient) fetchOrgWindow(ctx context.Context, target ResolvedTarget, org, token string) (Window, error) {
-	repos, orgTruncated, err := c.fetchOrgRepositories(ctx, target, org, token)
+	discovered, err := c.fetchOrgRepositories(ctx, target, org, token)
 	if err != nil {
 		return Window{}, classifyFirstError(err)
 	}
 	combined := Window{
 		Provider:  ProviderGitHubActions,
-		Truncated: orgTruncated,
+		Truncated: discovered.Truncated,
 	}
-	if orgTruncated {
+	if discovered.LinkRejected {
+		combined.Warnings = append(combined.Warnings, linkRejectedWarning("org:"+org+":repos"))
+	}
+	if discovered.Truncated {
 		combined.Warnings = append(combined.Warnings, WarningEvidence{
 			Key:     "org:" + org + ":repos:truncated",
 			Reason:  "org_repositories_truncated",
 			Message: "organization repository discovery truncated at max_repositories ceiling",
 		})
 	}
-	for _, repo := range repos {
+	for _, repo := range discovered.Repos {
 		if !repoAllowed(repo.FullName, target.Allowed) {
 			continue
 		}
@@ -94,19 +107,15 @@ func (c GitHubClient) fetchOrgWindow(ctx context.Context, target ResolvedTarget,
 				return Window{}, &RetryableError{Cause: ctx.Err()}
 			}
 			combined.Truncated = true
-			combined.Warnings = append(combined.Warnings, WarningEvidence{
-				Key:     "claim:deadline_margin",
-				Reason:  "deadline_margin_reached",
-				Message: "claim deadline margin reached during org discovery; partial repositories committed",
-			})
+			combined.Warnings = append(combined.Warnings, orgDeadlineWarning())
 			break
 		}
 		repoTarget := target
 		repoTarget.Organization = ""
 		repoTarget.Repository = repo.FullName
 		repoTarget.Allowed = nil
-		repoTarget.SourceURI = firstNonBlank(repo.HTMLURL, "https://github.com/"+repo.FullName)
-		sub, err := c.fetchRepoWindow(ctx, repoTarget, token)
+		repoTarget.SourceURI = firstNonBlank(strings.TrimSpace(repo.HTMLURL), apiDerivedRepositoryURL(target.APIBaseURL, repo.FullName))
+		sub, err := c.fetchRepoWindow(ctx, repoTarget, token, repo.HTMLURL)
 		if err != nil {
 			var terminal *TerminalError
 			if errors.As(err, &terminal) && (terminal.Reason == ReasonProviderNotFound || terminal.Reason == ReasonProviderDenied) {
@@ -124,7 +133,12 @@ func (c GitHubClient) fetchOrgWindow(ctx context.Context, target ResolvedTarget,
 			if len(combined.Evidences) > 0 || len(combined.Deployments) > 0 {
 				var retryable *RetryableError
 				if errors.As(err, &retryable) {
-					combined.RateLimited = true
+					if deadlineCaused(ctx, err) {
+						combined.Truncated = true
+						combined.Warnings = append(combined.Warnings, orgDeadlineWarning())
+					} else {
+						combined.RateLimited = true
+					}
 					break
 				}
 			}
@@ -144,7 +158,28 @@ func (c GitHubClient) fetchOrgWindow(ctx context.Context, target ResolvedTarget,
 	return combined, nil
 }
 
-func (c GitHubClient) fetchOrgRepositories(ctx context.Context, target ResolvedTarget, org, token string) ([]discoveredRepo, bool, error) {
+// deadlineCaused reports whether a retryable fetch failure was caused by the
+// claim deadline (or cancellation) rather than provider throttling or a
+// transient provider fault.
+func deadlineCaused(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+func orgDeadlineWarning() WarningEvidence {
+	return WarningEvidence{
+		Key:     "claim:deadline_margin",
+		Reason:  "deadline_margin_reached",
+		Message: "claim deadline margin reached during org discovery; partial repositories committed",
+	}
+}
+
+// fetchOrgRepositories lists up to max_repositories organization
+// repositories, most recently pushed first. The listing is truncated only
+// when a trusted rel="next" link remains, the current page held more
+// entries than the bound, the page cap or deadline stopped the walk, or a
+// Link target was refused; a listing that exactly fills the bound with no
+// next link is complete.
+func (c GitHubClient) fetchOrgRepositories(ctx context.Context, target ResolvedTarget, org, token string) (orgRepoPage, error) {
 	maxRepos := effectiveBound(target.MaxRepositories, defaultMaxOrgRepos)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/orgs/"+url.PathEscape(org)+"/repos",
@@ -155,44 +190,54 @@ func (c GitHubClient) fetchOrgRepositories(ctx context.Context, target ResolvedT
 			"per_page":  strconv.Itoa(clampPerPage(maxRepos)),
 		})
 	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return orgRepoPage{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var all []discoveredRepo
+	var result orgRepoPage
 	visited := map[string]bool{endpoint: true}
-	for page := 0; page < maxPaginationPages && endpoint != "" && len(all) < maxRepos; page++ {
+	for page := 0; page < maxPaginationPages && endpoint != "" && len(result.Repos) < maxRepos; page++ {
 		if page > 0 && ctx.Err() != nil {
-			return all, true, nil
+			result.Truncated = true
+			return result, nil
 		}
 		var rawRepos []map[string]any
 		headers, err := c.getJSONWithHeaders(ctx, token, endpoint, &rawRepos)
 		if err != nil {
-			return nil, false, fmt.Errorf("fetch github org repositories: %w", err)
+			return orgRepoPage{}, fmt.Errorf("fetch github org repositories: %w", err)
 		}
 		for _, item := range rawRepos {
 			fullName := strings.Trim(anyString(item["full_name"]), "/")
 			if fullName == "" {
 				continue
 			}
-			all = append(all, discoveredRepo{
+			if len(result.Repos) >= maxRepos {
+				// A further named repository exists on this page.
+				result.Truncated = true
+				return result, nil
+			}
+			result.Repos = append(result.Repos, discoveredRepo{
 				FullName: fullName,
 				HTMLURL:  anyString(item["html_url"]),
 			})
-			if len(all) >= maxRepos {
-				next, _ := nextPageURL(target.APIBaseURL, headers, visited)
-				return all, next != "" || len(rawRepos) > 0 && len(all) == maxRepos, nil
-			}
 		}
 		next, linkErr := nextPageURL(target.APIBaseURL, headers, visited)
 		if linkErr != nil {
-			return all, true, nil
+			result.Truncated = true
+			result.LinkRejected = true
+			return result, nil
 		}
 		endpoint = next
 	}
-	return all, endpoint != "", nil
+	result.Truncated = endpoint != ""
+	return result, nil
 }
 
-// correlateGitHubRunTriggers links workflow_run-triggered runs to their
-// upstream run on the same repository and commit SHA within the fetched window.
+// correlateGitHubRunTriggers infers a workflow_run trigger edge for a
+// workflow_run-triggered run whose payload carried no explicit upstream
+// (triggering_workflow_run or a workflow_run trigger). The inference is
+// fail-closed: it applies only when the run has a workflow ID and exactly one
+// other run in the fetched window shares its repository and commit SHA under
+// a different workflow. Zero or several candidates emit no edge, because a
+// guessed upstream would become false graph truth.
 func correlateGitHubRunTriggers(evidences []Evidence) {
 	if len(evidences) < 2 {
 		return
@@ -202,45 +247,56 @@ func correlateGitHubRunTriggers(evidences []Evidence) {
 		if !strings.EqualFold(strings.TrimSpace(current.Event), "workflow_run") {
 			continue
 		}
-		sha := strings.TrimSpace(current.CommitSHA)
-		if sha == "" {
+		if hasWorkflowRunTrigger(current.Triggers) {
 			continue
 		}
-		repo := strings.ToLower(strings.TrimSpace(current.Repository.FullName))
+		sha := strings.TrimSpace(current.CommitSHA)
+		workflowID := strings.TrimSpace(current.WorkflowID)
+		if sha == "" || workflowID == "" {
+			continue
+		}
+		repo := strings.TrimSpace(current.Repository.FullName)
 		upstreamID := ""
+		candidates := 0
 		for j := range evidences {
 			if i == j {
 				continue
 			}
 			candidate := evidences[j]
-			if candidate.RunID == "" || candidate.RunID == current.RunID {
+			candidateID := strings.TrimSpace(candidate.RunID)
+			if candidateID == "" || candidateID == strings.TrimSpace(current.RunID) {
 				continue
 			}
 			if strings.TrimSpace(candidate.CommitSHA) != sha {
 				continue
 			}
-			if repo != "" && strings.ToLower(strings.TrimSpace(candidate.Repository.FullName)) != repo {
+			if !strings.EqualFold(strings.TrimSpace(candidate.Repository.FullName), repo) {
 				continue
 			}
-			if current.WorkflowID != "" && candidate.WorkflowID == current.WorkflowID {
+			if strings.TrimSpace(candidate.WorkflowID) == workflowID {
 				continue
 			}
-			if !strings.EqualFold(strings.TrimSpace(candidate.Event), "workflow_run") {
-				upstreamID = candidate.RunID
-				break
-			}
-			if upstreamID == "" {
-				upstreamID = candidate.RunID
-			}
+			candidates++
+			upstreamID = candidateID
 		}
-		if upstreamID != "" {
-			current.Triggers = deduplicateTriggers(append(current.Triggers, TriggerEvidence{
-				Kind:           "workflow_run",
-				SourceProvider: string(ProviderGitHubActions),
-				SourceRunID:    upstreamID,
-			}))
+		if candidates != 1 {
+			continue
+		}
+		current.Triggers = deduplicateTriggers(append(current.Triggers, TriggerEvidence{
+			Kind:           "workflow_run",
+			SourceProvider: string(ProviderGitHubActions),
+			SourceRunID:    upstreamID,
+		}))
+	}
+}
+
+func hasWorkflowRunTrigger(triggers []TriggerEvidence) bool {
+	for _, trigger := range triggers {
+		if strings.EqualFold(strings.TrimSpace(trigger.Kind), "workflow_run") && strings.TrimSpace(trigger.SourceRunID) != "" {
+			return true
 		}
 	}
+	return false
 }
 
 // attachDeploymentEnvironments correlates live GitHub Deployments onto fetched

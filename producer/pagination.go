@@ -19,6 +19,38 @@ const (
 	maxPaginationPages = 20
 )
 
+// pageResult is the outcome of one bounded Link-header pagination walk.
+type pageResult struct {
+	// Items holds at most the requested bound of decoded list entries.
+	Items []map[string]any
+	// TotalCount is the largest provider-reported total_count seen (wrapped
+	// list endpoints only; zero for bare-array endpoints).
+	TotalCount int
+	// Truncated reports that more entries exist beyond Items: a remaining
+	// rel="next" link, an overfull page, the page cap, a deadline, or a
+	// refused Link target.
+	Truncated bool
+	// LinkRejected reports that a rel="next" target failed same-origin
+	// validation and pagination stopped early. Callers surface it as a
+	// pagination_link_rejected warning rather than stopping silently.
+	LinkRejected bool
+}
+
+// paginationLinkRejectedReason is the ci.warning reason for a refused
+// cross-origin or credential-bearing pagination Link target.
+const paginationLinkRejectedReason = "pagination_link_rejected"
+
+// linkRejectedWarning builds the warning for a refused pagination Link on the
+// list identified by scope (for example "runs" or "run:1001:jobs"). The
+// message never carries the refused URL.
+func linkRejectedWarning(scope string) WarningEvidence {
+	return WarningEvidence{
+		Key:     scope + ":link_rejected",
+		Reason:  paginationLinkRejectedReason,
+		Message: "provider pagination Link target failed same-origin validation; list truncated at the last trusted page",
+	}
+}
+
 // clampPerPage bounds a provider per_page parameter to [1, maxProviderPerPage].
 func clampPerPage(bound int) int {
 	if bound <= 0 {

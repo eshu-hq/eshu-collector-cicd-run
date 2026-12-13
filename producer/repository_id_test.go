@@ -130,3 +130,33 @@ func TestGitLabRunPopulatesRepositoryID(t *testing.T) {
 		}
 	}
 }
+
+// repoIdentityDigest32 must equal the first 32 bits of SHA-1 across padding
+// boundaries: inputs of 55 bytes and fewer fit one block, 56+ bytes spill
+// into a second block, and long inputs run many blocks. Expected values are
+// the RFC 3174 / FIPS 180 published SHA-1 test vectors.
+func TestRepoIdentityDigest32MultiBlockVectors(t *testing.T) {
+	t.Parallel()
+
+	million := make([]byte, 1_000_000)
+	for i := range million {
+		million[i] = 'a'
+	}
+	tests := []struct {
+		name  string
+		input []byte
+		want  uint32
+	}{
+		{name: "empty", input: nil, want: 0xda39a3ee},
+		{name: "abc single block", input: []byte("abc"), want: 0xa9993e36},
+		{name: "43 bytes single block", input: []byte("The quick brown fox jumps over the lazy dog"), want: 0x2fd4e1c6},
+		{name: "56 bytes two blocks", input: []byte("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), want: 0x84983e44},
+		{name: "112 bytes two blocks", input: []byte("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), want: 0xa49b2446},
+		{name: "one million bytes", input: million, want: 0x34aa973c},
+	}
+	for _, tt := range tests {
+		if got := repoIdentityDigest32(tt.input); got != tt.want {
+			t.Errorf("repoIdentityDigest32(%s, %d bytes) = %08x, want %08x", tt.name, len(tt.input), got, tt.want)
+		}
+	}
+}

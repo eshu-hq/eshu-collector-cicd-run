@@ -75,7 +75,7 @@ func normalizeGitHubRun(run map[string]any) (Evidence, error) {
 			Trigger: anyString(run["event"]),
 		}
 	}
-	evidence.Triggers = normalizeGitHubRunTriggers(run, evidence.ReferencedWorkflows)
+	evidence.Triggers = normalizeGitHubRunTriggers(run)
 	if evidence.Repository.FullName == "" || evidence.CommitSHA == "" {
 		evidence.Warnings = append(evidence.Warnings, WarningEvidence{
 			Key:     "run:anchors",
@@ -176,7 +176,13 @@ func normalizeGitHubReferencedWorkflows(raw any) []ReferencedWorkflowEvidence {
 	return out
 }
 
-func normalizeGitHubRunTriggers(run map[string]any, referenced []ReferencedWorkflowEvidence) []TriggerEvidence {
+// normalizeGitHubRunTriggers returns the run's explicit upstream trigger
+// edges. TriggerEdge.SourceRunID is the upstream run's provider identifier,
+// so only run-ID-bearing sources qualify: an explicit triggers list and
+// triggering_workflow_run. referenced_workflows are reusable workflow
+// references (path@sha) the run called, not upstream runs, and stay on
+// ci.run as referenced_workflows instead of becoming trigger edges.
+func normalizeGitHubRunTriggers(run map[string]any) []TriggerEvidence {
 	var triggers []TriggerEvidence
 	if rawList, ok := run["triggers"].([]any); ok {
 		for _, raw := range rawList {
@@ -200,20 +206,6 @@ func normalizeGitHubRunTriggers(run map[string]any, referenced []ReferencedWorkf
 				SourceRunID:    upstreamID,
 			})
 		}
-	}
-	for _, ref := range referenced {
-		if ref.Path == "" {
-			continue
-		}
-		sourceRef := ref.Path
-		if ref.SHA != "" && !strings.Contains(sourceRef, "@") {
-			sourceRef += "@" + ref.SHA
-		}
-		triggers = append(triggers, TriggerEvidence{
-			Kind:           "workflow_call",
-			SourceProvider: string(ProviderGitHubActions),
-			SourceRunID:    sourceRef,
-		})
 	}
 	return deduplicateTriggers(triggers)
 }
