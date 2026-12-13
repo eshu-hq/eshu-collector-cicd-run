@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -234,12 +235,16 @@ func (c GitHubClient) fetchOrgRepositories(ctx context.Context, target ResolvedT
 // correlateGitHubRunTriggers infers a workflow_run trigger edge for a
 // workflow_run-triggered run whose payload carried no explicit upstream
 // (triggering_workflow_run or a workflow_run trigger). The inference is
-// fail-closed: it applies only when the run has a workflow ID and exactly one
-// other run in the fetched window shares its repository and commit SHA under
-// a different workflow. Zero or several candidates emit no edge, because a
-// guessed upstream would become false graph truth.
-func correlateGitHubRunTriggers(evidences []Evidence) {
-	if len(evidences) < 2 {
+// fail-closed: it skips completely when the repository's runs window was
+// truncated, excludes workflow_run candidates (only explicit
+// triggering_workflow_run links workflow_run -> workflow_run), requires valid
+// StartedAt timestamps with the candidate strictly earlier than the triggered
+// run, and emits an edge only when exactly one non-workflow_run run in the
+// complete window shares the repository and commit SHA under a different
+// workflow. Zero, ambiguous, or untimestamped candidates emit no edge, because
+// a guessed upstream would become false graph truth.
+func correlateGitHubRunTriggers(evidences []Evidence, runsTruncated bool) {
+	if runsTruncated || len(evidences) < 2 {
 		return
 	}
 	for i := range evidences {
@@ -255,9 +260,14 @@ func correlateGitHubRunTriggers(evidences []Evidence) {
 		if sha == "" || workflowID == "" {
 			continue
 		}
+		currentTime, ok := parseRunTimestamp(current.StartedAt)
+		if !ok {
+			continue
+		}
 		repo := strings.TrimSpace(current.Repository.FullName)
 		upstreamID := ""
 		candidates := 0
+		ambiguous := false
 		for j := range evidences {
 			if i == j {
 				continue
@@ -265,6 +275,9 @@ func correlateGitHubRunTriggers(evidences []Evidence) {
 			candidate := evidences[j]
 			candidateID := strings.TrimSpace(candidate.RunID)
 			if candidateID == "" || candidateID == strings.TrimSpace(current.RunID) {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(candidate.Event), "workflow_run") {
 				continue
 			}
 			if strings.TrimSpace(candidate.CommitSHA) != sha {
@@ -276,10 +289,18 @@ func correlateGitHubRunTriggers(evidences []Evidence) {
 			if strings.TrimSpace(candidate.WorkflowID) == workflowID {
 				continue
 			}
+			candidateTime, ok := parseRunTimestamp(candidate.StartedAt)
+			if !ok {
+				ambiguous = true
+				break
+			}
+			if !candidateTime.Before(currentTime) {
+				continue
+			}
 			candidates++
 			upstreamID = candidateID
 		}
-		if candidates != 1 {
+		if ambiguous || candidates != 1 {
 			continue
 		}
 		current.Triggers = deduplicateTriggers(append(current.Triggers, TriggerEvidence{
@@ -288,6 +309,18 @@ func correlateGitHubRunTriggers(evidences []Evidence) {
 			SourceRunID:    upstreamID,
 		}))
 	}
+}
+
+func parseRunTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 func hasWorkflowRunTrigger(triggers []TriggerEvidence) bool {

@@ -104,7 +104,7 @@ func (c GitHubClient) fetchRepoWindow(ctx context.Context, target ResolvedTarget
 			window.Warnings = append(window.Warnings, warning)
 		}
 	}
-	correlateGitHubRunTriggers(window.Evidences)
+	correlateGitHubRunTriggers(window.Evidences, window.Truncated || window.RateLimited)
 	if !window.RateLimited && ctx.Err() == nil {
 		if err := c.fetchDeploymentsInto(ctx, target, token, repoHTMLURL, &window); err != nil {
 			var limited RateLimitError

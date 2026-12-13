@@ -216,14 +216,14 @@ func TestNormalizeGitHubExplicitTriggerFields(t *testing.T) {
 	}
 
 	// correlateGitHubRunTriggers skips empty SHA and same workflow, and links
-	// the single remaining same-SHA candidate.
+	// the single remaining earlier non-workflow_run same-SHA candidate.
 	corrEvs := []Evidence{
-		{RunID: "1", Event: "workflow_run", CommitSHA: ""},
-		{RunID: "2", Event: "workflow_run", WorkflowID: "w1", CommitSHA: fetchTestSHA, Repository: RepositoryEvidence{FullName: "o/r"}},
-		{RunID: "3", Event: "workflow_run", WorkflowID: "w1", CommitSHA: fetchTestSHA, Repository: RepositoryEvidence{FullName: "o/r"}},
-		{RunID: "4", Event: "workflow_run", WorkflowID: "w2", CommitSHA: fetchTestSHA, Repository: RepositoryEvidence{FullName: "o/r"}},
+		{RunID: "1", Event: "workflow_run", CommitSHA: "", StartedAt: "2026-10-27T00:06:00Z"},
+		{RunID: "2", Event: "workflow_run", WorkflowID: "w1", CommitSHA: fetchTestSHA, StartedAt: "2026-10-27T00:06:00Z", Repository: RepositoryEvidence{FullName: "o/r"}},
+		{RunID: "3", Event: "push", WorkflowID: "w1", CommitSHA: fetchTestSHA, StartedAt: "2026-10-27T00:00:00Z", Repository: RepositoryEvidence{FullName: "o/r"}},
+		{RunID: "4", Event: "push", WorkflowID: "w2", CommitSHA: fetchTestSHA, StartedAt: "2026-10-27T00:00:00Z", Repository: RepositoryEvidence{FullName: "o/r"}},
 	}
-	correlateGitHubRunTriggers(corrEvs)
+	correlateGitHubRunTriggers(corrEvs, false)
 	if len(corrEvs[1].Triggers) != 1 || corrEvs[1].Triggers[0].SourceRunID != "4" {
 		t.Errorf("correlateGitHubRunTriggers(fallback) = %+v, want upstream 4", corrEvs[1].Triggers)
 	}
