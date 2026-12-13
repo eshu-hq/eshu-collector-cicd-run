@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,20 +70,20 @@ func TestHandleEnforcesDeadlineMarginAndBudgets(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	// 1. Deadline inside the safety margin releases retryable without calling provider.
-	shortClaim := handlerClaim()
-	shortClaim.Deadline = time.Now().UTC().Add(2 * time.Second)
+	// 1. An already-expired deadline releases retryable without calling provider.
+	expiredClaim := handlerClaim()
+	expiredClaim.Deadline = time.Now().UTC().Add(-time.Second)
 	handler := testHandler(handlerEnv(server.URL), server)
 	handler.DeadlineMargin = 5 * time.Second
-	res, err := handler.Handle(context.Background(), handlerRequest(shortClaim, nil))
+	res, err := handler.Handle(context.Background(), handlerRequest(expiredClaim, nil))
 	if err != nil {
-		t.Fatalf("Handle(short deadline) error = %v", err)
+		t.Fatalf("Handle(expired deadline) error = %v", err)
 	}
 	if res.State != sdk.ResultRetryable {
-		t.Errorf("State = %q, want retryable when within deadline margin", res.State)
+		t.Errorf("State = %q, want retryable on an expired deadline", res.State)
 	}
 	if calls != 0 {
-		t.Errorf("provider calls = %d, want 0 within deadline margin", calls)
+		t.Errorf("provider calls = %d, want 0 on an expired deadline", calls)
 	}
 
 	// 2. MaxRecordsPerClaim truncates emitted facts and marks partial.
@@ -217,5 +218,64 @@ func TestHandleOrgDiscoveryFromRequestConfig(t *testing.T) {
 	}
 	if _, err := sdk.NewValidator(Contract()).ValidateResult(res); err != nil {
 		t.Errorf("ValidateResult(org) error = %v", err)
+	}
+}
+
+// deadlineRecorder captures the context deadline of the first provider
+// request, which is the fetch bound fetchWindow derived from the claim.
+type deadlineRecorder struct {
+	next     http.RoundTripper
+	mu       sync.Mutex
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	d.mu.Lock()
+	if deadline, ok := req.Context().Deadline(); ok && d.deadline.IsZero() {
+		d.deadline = deadline
+	}
+	d.mu.Unlock()
+	return d.next.RoundTrip(req)
+}
+
+func TestHandleClampsDeadlineMarginToRemainingTime(t *testing.T) {
+	t.Parallel()
+
+	const margin = 5 * time.Second
+	tests := []struct {
+		name      string
+		remaining time.Duration
+		reserved  time.Duration
+	}{
+		{name: "tight claim fetches up to the claim deadline", remaining: 2 * time.Second, reserved: 0},
+		{name: "ample claim reserves the margin", remaining: time.Hour, reserved: margin},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := handleGitHubServer(t, "token-for-tests-only")
+			t.Cleanup(server.Close)
+			client := server.Client()
+			recorder := &deadlineRecorder{next: client.Transport}
+			client.Transport = recorder
+
+			claim := handlerClaim()
+			claim.Deadline = time.Now().UTC().Add(tt.remaining)
+			handler := testHandler(handlerEnv(server.URL), server)
+			handler.HTTPClient = client
+			handler.DeadlineMargin = margin
+
+			res, err := handler.Handle(context.Background(), handlerRequest(claim, nil))
+			if err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			if res.State != sdk.ResultComplete {
+				t.Fatalf("State = %q, want complete (statuses=%+v)", res.State, res.Statuses)
+			}
+			if want := claim.Deadline.Add(-tt.reserved); !recorder.deadline.Equal(want) {
+				t.Errorf("fetch deadline = %v, want %v", recorder.deadline, want)
+			}
+		})
 	}
 }

@@ -59,6 +59,7 @@ type Handler struct {
 	MaxResultBytes int64
 	// DeadlineMargin reserves time before claim.Deadline for marshaling
 	// and writing the SDK result (0 defaults to producer.DefaultDeadlineMargin).
+	// It is not reserved when no more than the margin remains.
 	DeadlineMargin time.Duration
 }
 
@@ -189,11 +190,16 @@ func (h Handler) claimToken(ctx context.Context, target producer.ResolvedTarget,
 
 // fetchWindow fetches one claim's bounded provider window under the claim
 // deadline minus the safety margin: the deadline is the fetch bound, so an
-// overrun release reads as transient, never as committed truth.
+// overrun release reads as transient, never as committed truth. When no
+// more than the margin remains, the fetch gets the claim deadline itself,
+// so reserving the margin never expires a live claim before it starts.
 func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target producer.ResolvedTarget, token string, margin time.Duration) (producer.Window, error) {
 	fetchCtx := ctx
 	if !claim.Deadline.IsZero() {
-		fetchDeadline := claim.Deadline.Add(-margin)
+		fetchDeadline := claim.Deadline
+		if claim.Deadline.After(time.Now().Add(margin)) {
+			fetchDeadline = claim.Deadline.Add(-margin)
+		}
 		var cancel context.CancelFunc
 		fetchCtx, cancel = context.WithDeadline(ctx, fetchDeadline)
 		defer cancel()
