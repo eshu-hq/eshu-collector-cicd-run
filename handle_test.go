@@ -282,12 +282,15 @@ func TestHandleEmptyWindowIsUnchanged(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/example-org/example-repo/actions/runs" {
+		switch r.URL.Path {
+		case "/repos/example-org/example-repo/actions/runs":
+			_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
+		case "/repos/example-org/example-repo/deployments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
 	}))
 	t.Cleanup(server.Close)
 

@@ -169,6 +169,7 @@ func TestFetchGitHubDeploymentWindowWarnings(t *testing.T) {
 		statuses += `{"id":` + strconv.Itoa(i) + `,"state":"success"}`
 	}
 	statuses += `]`
+	var serverURL string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/example/repo/actions/runs":
@@ -178,16 +179,20 @@ func TestFetchGitHubDeploymentWindowWarnings(t *testing.T) {
 		case "/repos/example/repo/actions/runs/1001/artifacts":
 			_, _ = w.Write([]byte(`{"total_count":0,"artifacts":[]}`))
 		case "/repos/example/repo/deployments":
-			// One deployment against a MaxDeployments of 1: the
-			// full-page heuristic reports the window cut.
+			// One deployment fills MaxDeployments of 1 and the provider
+			// advertises a next page: the window is cut.
+			w.Header().Set("Link", `<`+serverURL+`/repos/example/repo/deployments?page=2>; rel="next"`)
 			_, _ = w.Write([]byte(`[{"id":4001,"sha":"` + fetchTestSHA + `","environment":"production"}]`))
 		case "/repos/example/repo/deployments/4001/statuses":
+			// A full statuses page with a next link is a truncated window.
+			w.Header().Set("Link", `<`+serverURL+`/repos/example/repo/deployments/4001/statuses?page=2>; rel="next"`)
 			_, _ = w.Write([]byte(statuses))
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	}))
+	serverURL = server.URL
 	t.Cleanup(server.Close)
 
 	target := githubFetchTarget(server.URL)

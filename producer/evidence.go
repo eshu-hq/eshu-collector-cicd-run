@@ -18,14 +18,6 @@ type RepositoryEvidence struct {
 // WorkflowEvidence describes one provider workflow definition (GitHub
 // Actions only: GitLab's Pipelines API exposes no separate workflow
 // resource, so gitlab_ci never emits ci.pipeline_definition).
-
-// WorkflowEvidence describes one provider workflow definition (GitHub
-// Actions only: GitLab's Pipelines API exposes no separate workflow
-// resource, so gitlab_ci never emits ci.pipeline_definition).
-
-// WorkflowEvidence describes one provider workflow definition (GitHub
-// Actions only: GitLab's Pipelines API exposes no separate workflow
-// resource, so gitlab_ci never emits ci.pipeline_definition).
 type WorkflowEvidence struct {
 	ID      string
 	Name    string
@@ -34,11 +26,42 @@ type WorkflowEvidence struct {
 	Trigger string
 }
 
-// StepEvidence describes one provider step under a job (GitHub Actions
-// only: the GitLab Jobs API reports no step-level breakdown).
+// HeadCommitEvidence describes the head commit metadata a provider reports on
+// a run, omitting unbounded commit messages and author/committer emails.
+type HeadCommitEvidence struct {
+	SHA           string
+	TreeID        string
+	Timestamp     string
+	AuthorName    string
+	CommitterName string
+}
 
-// StepEvidence describes one provider step under a job (GitHub Actions
-// only: the GitLab Jobs API reports no step-level breakdown).
+// PullRequestEvidence describes one pull request a provider associates with a
+// run.
+type PullRequestEvidence struct {
+	Number                int64
+	ProviderPullRequestID string
+	URL                   string
+	HeadRef               string
+	HeadSHA               string
+	BaseRef               string
+	BaseSHA               string
+}
+
+// ReferencedWorkflowEvidence describes one reusable workflow a run called.
+type ReferencedWorkflowEvidence struct {
+	Path string
+	SHA  string
+	Ref  string
+}
+
+// EnvironmentEvidence describes a run-level environment observation derived
+// from deployment correlation when no job-level environment field is present.
+type EnvironmentEvidence struct {
+	JobID            string
+	Environment      string
+	DeploymentStatus string
+}
 
 // StepEvidence describes one provider step under a job (GitHub Actions
 // only: the GitLab Jobs API reports no step-level breakdown).
@@ -50,10 +73,6 @@ type StepEvidence struct {
 	StartedAt  string
 	Completed  string
 }
-
-// JobEvidence describes one provider job under a run.
-
-// JobEvidence describes one provider job under a run.
 
 // JobEvidence describes one provider job under a run.
 type JobEvidence struct {
@@ -78,10 +97,6 @@ type JobEvidence struct {
 }
 
 // ArtifactEvidence describes one provider artifact.
-
-// ArtifactEvidence describes one provider artifact.
-
-// ArtifactEvidence describes one provider artifact.
 type ArtifactEvidence struct {
 	ID          string
 	Name        string
@@ -95,21 +110,11 @@ type ArtifactEvidence struct {
 }
 
 // TriggerEvidence describes one explicit run trigger edge (GitHub only).
-
-// TriggerEvidence describes one explicit run trigger edge (GitHub only).
-
-// TriggerEvidence describes one explicit run trigger edge (GitHub only).
 type TriggerEvidence struct {
 	Kind           string
 	SourceProvider string
 	SourceRunID    string
 }
-
-// DeploymentEvidence describes one deployment/status pair (GitHub
-// Deployments API, v1 scope).
-
-// DeploymentEvidence describes one deployment/status pair (GitHub
-// Deployments API, v1 scope).
 
 // DeploymentEvidence describes one deployment/status pair (GitHub
 // Deployments API, v1 scope).
@@ -136,13 +141,10 @@ type DeploymentEvidence struct {
 	// deployment's environment-classification flags.
 	ProductionEnvironment bool
 	TransientEnvironment  bool
+	// Repository carries the deployment's owning repository for org-wide
+	// claims or zero-run deployment windows.
+	Repository RepositoryEvidence
 }
-
-// WarningEvidence describes one non-fatal collection warning. Warnings
-// always ride a partial generation (partial_generation: true).
-
-// WarningEvidence describes one non-fatal collection warning. Warnings
-// always ride a partial generation (partial_generation: true).
 
 // WarningEvidence describes one non-fatal collection warning. Warnings
 // always ride a partial generation (partial_generation: true).
@@ -152,26 +154,7 @@ type WarningEvidence struct {
 	Message string
 }
 
-// Evidence is the normalized provider observation for one claim: the
-// emission seam the parity fixture covers. It mirrors the in-tree
-// RunSnapshot/PipelineSnapshot split (one evidence value per provider),
-// minus the live HTTP fetch, which stays a follow-up lane: this bounded
-// port proves kinds, keys, fencing, and failure signals from normalized
-// evidence, and the fetch layer reuses these builders unchanged.
-
-// Evidence is the normalized provider observation for one claim: the
-// emission seam the parity fixture covers. It mirrors the in-tree
-// RunSnapshot/PipelineSnapshot split (one evidence value per provider),
-// minus the live HTTP fetch, which stays a follow-up lane: this bounded
-// port proves kinds, keys, fencing, and failure signals from normalized
-// evidence, and the fetch layer reuses these builders unchanged.
-
-// Evidence is the normalized provider observation for one claim: the
-// emission seam the parity fixture covers. It mirrors the in-tree
-// RunSnapshot/PipelineSnapshot split (one evidence value per provider),
-// minus the live HTTP fetch, which stays a follow-up lane: this bounded
-// port proves kinds, keys, fencing, and failure signals from normalized
-// evidence, and the fetch layer reuses these builders unchanged.
+// Evidence is the normalized provider observation for one run or pipeline.
 type Evidence struct {
 	// Provider is "github_actions" or "gitlab_ci" and must match the
 	// claim scope's registered provider.
@@ -181,23 +164,32 @@ type Evidence struct {
 	// RunAttempt defaults to "1" when blank.
 	RunAttempt string
 	Repository RepositoryEvidence
-	// Run display fields.
-	RunName   string
-	RunNumber string
-	Event     string
-	// Source is the GitLab pipeline source (carried as "event").
-	Source     string
-	Status     string
-	Conclusion string
-	Branch     string
-	CommitSHA  string
-	RunURL     string
-	StartedAt  string
-	UpdatedAt  string
-	Actor      string
+	// Run display and identity fields.
+	RunName         string
+	RunNumber       string
+	WorkflowID      string
+	WorkflowPath    string
+	Event           string
+	Source          string
+	Status          string
+	Conclusion      string
+	Branch          string
+	CommitSHA       string
+	RunURL          string
+	StartedAt       string
+	UpdatedAt       string
+	Actor           string
+	TriggeringActor string
+	HeadCommit      *HeadCommitEvidence
+	PullRequests    []PullRequestEvidence
+	// ReferencedWorkflows lists reusable workflows called by the run.
+	ReferencedWorkflows []ReferencedWorkflowEvidence
 	// Workflow gates a ci.pipeline_definition fact (GitHub only).
 	Workflow *WorkflowEvidence
 	Jobs     []JobEvidence
+	// Environments holds run-level environment observations (e.g. derived
+	// from deployment correlation when no job-level environment is set).
+	Environments []EnvironmentEvidence
 	// Artifacts are top-level paginated artifacts (GitHub only; GitLab
 	// artifacts ride JobEvidence.InlineArtifacts).
 	Artifacts []ArtifactEvidence
@@ -218,35 +210,6 @@ type Evidence struct {
 	Cancelled bool
 	// RetryableReason marks transient failure: release for bounded retry.
 	RetryableReason string
-	// TerminalReason marks terminal failure (for example auth denied at
-	// claim scope, or a contract violation): terminal-fail the claim.
+	// TerminalReason marks terminal failure: terminal-fail the claim.
 	TerminalReason string
 }
-
-// BuildResult maps one authorized claim plus its normalized evidence to
-// the SDK Result the host commits, following the SHIM_MAP outcome table:
-//
-//	envelopes committed                          → complete
-//	rate-limited page, partial page committed    → partial + warning + ci.warning
-//	truncation cap cut                           → partial + warning + truncated ci.warning
-//	transient transport failure                  → retryable, no facts
-//	terminal failure                             → terminal, no facts
-//	empty generation                             → unchanged, no facts
-//	cancellation                                 → no result (error)
-//
-// Duplicate delivery stays safe: stable keys are deterministic and
-// committed generations are idempotent at the core boundary.
-
-// BuildResult maps one authorized claim plus its normalized evidence to
-// the SDK Result the host commits, following the SHIM_MAP outcome table:
-//
-//	envelopes committed                          → complete
-//	rate-limited page, partial page committed    → partial + warning + ci.warning
-//	truncation cap cut                           → partial + warning + truncated ci.warning
-//	transient transport failure                  → retryable, no facts
-//	terminal failure                             → terminal, no facts
-//	empty generation                             → unchanged, no facts
-//	cancellation                                 → no result (error)
-//
-// Duplicate delivery stays safe: stable keys are deterministic and
-// committed generations are idempotent at the core boundary.

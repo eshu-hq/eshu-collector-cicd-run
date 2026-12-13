@@ -51,6 +51,16 @@ type Handler struct {
 	// bounded default clients). It exists as the fake-server test seam;
 	// production leaves it nil.
 	HTTPClient *http.Client
+	// MaxRecordsPerClaim caps the number of facts emitted per claim when
+	// request.Config does not set one (0 means unlimited).
+	MaxRecordsPerClaim int
+	// MaxResultBytes caps the serialized result size when request.Config
+	// does not set one (0 defaults to producer.DefaultMaxResultBytes).
+	MaxResultBytes int64
+	// DeadlineMargin reserves time before claim.Deadline for marshaling
+	// and writing the SDK result (0 defaults to producer.DefaultDeadlineMargin).
+	// It is not reserved when no more than the margin remains.
+	DeadlineMargin time.Duration
 }
 
 // Handle maps one host request to the SDK result the host validates and
@@ -67,11 +77,12 @@ type Handler struct {
 // values, or credentials.
 func (h Handler) Handle(ctx context.Context, request sdk.Request) (sdk.Result, error) {
 	claim := request.Claim
-	config, err := producer.LoadConfig(
-		h.getenv(producer.EnvCollectorInstances),
-		h.getenv(producer.EnvCollectorInstanceID),
-		h.getenv,
-	)
+	budgets, err := h.resolveBudgets(request.Config)
+	if err != nil {
+		h.logFailure(claim, err)
+		return terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation)), nil
+	}
+	config, err := h.loadConfig(claim, request.Config)
 	if err != nil {
 		h.logFailure(claim, err)
 		return terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation)), nil
@@ -88,7 +99,7 @@ func (h Handler) Handle(ctx context.Context, request sdk.Request) (sdk.Result, e
 		h.logFailure(claim, err)
 		return resultForFetchError(claim, err), nil
 	}
-	window, err := h.fetchWindow(ctx, claim, target, token)
+	window, err := h.fetchWindow(ctx, claim, target, token, budgets.DeadlineMargin)
 	if err != nil {
 		h.logFailure(claim, err)
 		return resultForFetchError(claim, err), nil
@@ -98,6 +109,14 @@ func (h Handler) Handle(ctx context.Context, request sdk.Request) (sdk.Result, e
 		h.logFailure(claim, err)
 		return terminalResult(claim, bindFailureClass(err)), nil
 	}
+	result, err = producer.EnforceResultBudgets(result, config.InstanceID, target.Provider, budgets)
+	if err != nil {
+		h.logFailure(claim, err)
+		if errors.Is(err, producer.ErrResultBudgetExceeded) {
+			return terminalResult(claim, producer.FailureClassResultBudgetExceeded), nil
+		}
+		return sdk.Result{}, err
+	}
 	if _, err := sdk.NewValidator(Contract()).ValidateResult(result); err != nil {
 		// The producer built a result the pinned SDK rejects: that is a
 		// satellite bug, not a claim decision. Fail the command so
@@ -106,6 +125,46 @@ func (h Handler) Handle(ctx context.Context, request sdk.Request) (sdk.Result, e
 		return sdk.Result{}, errors.New("validate emission result")
 	}
 	return result, nil
+}
+
+func (h Handler) loadConfig(claim sdk.Claim, reqConfig map[string]any) (producer.Config, error) {
+	cfg, present, err := producer.LoadConfigFromRequest(claim, reqConfig, h.getenv)
+	if err != nil {
+		return producer.Config{}, err
+	}
+	if present {
+		return cfg, nil
+	}
+	return producer.LoadConfig(
+		h.getenv(producer.EnvCollectorInstances),
+		h.getenv(producer.EnvCollectorInstanceID),
+		h.getenv,
+	)
+}
+
+func (h Handler) resolveBudgets(reqConfig map[string]any) (producer.ClaimBudgets, error) {
+	budgets, err := producer.ParseClaimBudgets(reqConfig)
+	if err != nil {
+		return producer.ClaimBudgets{}, err
+	}
+	if budgets.MaxRecordsPerClaim == 0 && h.MaxRecordsPerClaim > 0 {
+		budgets.MaxRecordsPerClaim = h.MaxRecordsPerClaim
+	}
+	if budgets.MaxResultBytes == 0 {
+		if h.MaxResultBytes > 0 {
+			budgets.MaxResultBytes = h.MaxResultBytes
+		} else {
+			budgets.MaxResultBytes = producer.DefaultMaxResultBytes
+		}
+	}
+	if budgets.DeadlineMargin == 0 {
+		if h.DeadlineMargin > 0 {
+			budgets.DeadlineMargin = h.DeadlineMargin
+		} else {
+			budgets.DeadlineMargin = producer.DefaultDeadlineMargin
+		}
+	}
+	return budgets, nil
 }
 
 // claimToken resolves the Bearer [REDACTED] spends for one claim: the
@@ -130,13 +189,19 @@ func (h Handler) claimToken(ctx context.Context, target producer.ResolvedTarget,
 }
 
 // fetchWindow fetches one claim's bounded provider window under the claim
-// deadline: the deadline is the fetch bound, so an overrun release reads
-// as transient, never as committed truth.
-func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target producer.ResolvedTarget, token string) (producer.Window, error) {
+// deadline minus the safety margin: the deadline is the fetch bound, so an
+// overrun release reads as transient, never as committed truth. When no
+// more than the margin remains, the fetch gets the claim deadline itself,
+// so reserving the margin never expires a live claim before it starts.
+func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target producer.ResolvedTarget, token string, margin time.Duration) (producer.Window, error) {
 	fetchCtx := ctx
 	if !claim.Deadline.IsZero() {
+		fetchDeadline := claim.Deadline
+		if claim.Deadline.After(time.Now().Add(margin)) {
+			fetchDeadline = claim.Deadline.Add(-margin)
+		}
 		var cancel context.CancelFunc
-		fetchCtx, cancel = context.WithDeadline(ctx, claim.Deadline)
+		fetchCtx, cancel = context.WithDeadline(ctx, fetchDeadline)
 		defer cancel()
 	}
 	switch target.Provider {

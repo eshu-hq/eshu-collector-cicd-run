@@ -39,7 +39,7 @@ func TestFetchWindowGitLabUsesGitLabClient(t *testing.T) {
 	}
 	claim := handlerClaim()
 	claim.Scope.ID = target.ScopeID
-	window, err := handler.fetchWindow(context.Background(), claim, target, "fetch-token")
+	window, err := handler.fetchWindow(context.Background(), claim, target, "fetch-token", 0)
 	if err != nil {
 		t.Fatalf("fetchWindow(gitlab) error = %v, want nil", err)
 	}

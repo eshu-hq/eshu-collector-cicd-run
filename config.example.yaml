@@ -83,3 +83,21 @@ config:
     #     max_jobs: 25
     #     max_artifacts: 25
     #     max_deployments: 10
+    # GitHub organization discovery alternative (replaces repository): reads
+    # up to max_repositories organization repositories, most recently pushed
+    # first, filtered by allowed_repositories (owner/repo, owner/*, or a bare
+    # repository name). repository: example-org/* is equivalent shorthand.
+    # Enterprise targets point api_base_url at https://api.<tenant>.ghe.com
+    # or https://<host>/api/v3.
+    #   - provider: github_actions
+    #     scope_id: ci-cd:github-actions:example-org
+    #     organization: example-org
+    #     auth_mode: host_minted
+    #     allowed_repositories:
+    #       - example-org/*
+    #     api_base_url: https://api.github.com
+    #     max_repositories: 100
+    #     max_runs: 10
+    #     max_jobs: 25
+    #     max_artifacts: 25
+    #     max_deployments: 10
