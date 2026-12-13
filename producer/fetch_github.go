@@ -13,33 +13,18 @@ import (
 	"time"
 )
 
-// maxDeploymentStatuses bounds the status window fetched per deployment.
-// GitHub deployment statuses are append-only and a deployment typically
-// carries only a few transitions; a truncated window emits a
-// deployment_statuses_truncated warning rather than being silently short.
-// It ports in-tree maxDeploymentStatusesPerDeployment.
-const maxDeploymentStatuses = 20
-
 // GitHubClient fetches bounded GitHub Actions metadata through GitHub's
-// REST API. It ports ghactionsruntime.GitHubClient (runs plus bounded jobs
-// and artifacts per run, deployments plus bounded statuses) into the
-// satellite, normalizing into the producer.Evidence seam instead of the
-// in-tree RunSnapshot maps: the emission builders consume the result
-// unchanged.
+// REST API (runs plus paginated jobs and artifacts per run, deployments plus
+// paginated statuses, and optional org-wide repository discovery).
 type GitHubClient struct {
 	// HTTPClient overrides the fetch transport (nil means a bounded
 	// 30-second client). It exists as the fake-server test seam.
 	HTTPClient *http.Client
 }
 
-// FetchWindow returns the target repository's most recent runs (bounded by
-// MaxRuns) with bounded jobs, artifacts, and deployments, normalized to
-// one Evidence per run. Outcomes follow the SHIM_MAP table: a committed
-// prefix with truncation or throttling signals partial (the flags ride the
-// Window for the composer); a first-request throttle, transport fault, or
-// malformed payload is retryable; auth refusals and missing resources are
-// terminal invalid_config sub-classes. An empty window is not an error: it
-// composes to an unchanged generation with no facts.
+// FetchWindow returns the target repository's (or organization's) most recent
+// runs (bounded by MaxRuns) with paginated jobs, artifacts, and deployments.
+// Deployments are fetched even when zero new runs exist.
 func (c GitHubClient) FetchWindow(ctx context.Context, target ResolvedTarget, token string) (Window, error) {
 	if err := ctx.Err(); err != nil {
 		return Window{}, &RetryableError{Cause: err}
@@ -47,26 +32,55 @@ func (c GitHubClient) FetchWindow(ctx context.Context, target ResolvedTarget, to
 	if strings.TrimSpace(token) == "" {
 		return Window{}, &TerminalError{Reason: ReasonActivation, Cause: errors.New("github fetch requires a claim credential")}
 	}
-	runs, totalCount, err := c.fetchRunPage(ctx, target, token)
+	if org := targetOrganization(target); org != "" {
+		return c.fetchOrgWindow(ctx, target, org, token)
+	}
+	if len(target.Allowed) > 0 && !repoAllowed(target.Repository, target.Allowed) {
+		return Window{}, &TerminalError{
+			Reason: ReasonTargetScopeMismatch,
+			Cause:  errors.New("target repository is not permitted by allowed_repositories"),
+		}
+	}
+	return c.fetchRepoWindow(ctx, target, token, "")
+}
+
+// fetchRepoWindow fetches one repository's bounded window. repoHTMLURL is the
+// provider-reported repository URL when org discovery supplied one ("" for
+// single-repository targets); it anchors zero-run deployment identity.
+func (c GitHubClient) fetchRepoWindow(ctx context.Context, target ResolvedTarget, token, repoHTMLURL string) (Window, error) {
+	runPage, err := c.fetchRunPage(ctx, target, token)
 	if err != nil {
 		return Window{}, classifyFirstError(err)
 	}
+	maxRuns := effectiveBound(target.MaxRuns, 10)
 	window := Window{
-		Provider: ProviderGitHubActions,
-		// effectiveBound, not the raw configured value: a zero MaxRuns
-		// fetches the provider default page, so the full-page fallback
-		// must compare against that page, never against zero (which
-		// would mark every empty window truncated).
-		Truncated: runsPageTruncated(totalCount, len(runs), effectiveBound(target.MaxRuns, 10)),
+		Provider:  ProviderGitHubActions,
+		Truncated: runPage.Truncated || runsPageTruncated(runPage.TotalCount, len(runPage.Items), maxRuns),
 	}
-	for _, run := range runs {
-		// halt arrives with a nil error: the fetched prefix commits
-		// partial and the window stops here (further reads would
-		// throttle too). A halt with nothing committed releases
-		// retryable instead of reporting an unchanged success while
-		// the provider is throttling.
+	for _, run := range runPage.Items {
+		if ctx.Err() != nil {
+			if len(window.Evidences) == 0 {
+				return Window{}, &RetryableError{Cause: ctx.Err()}
+			}
+			window.Truncated = true
+			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
+				Key:     "claim:deadline_margin",
+				Reason:  "deadline_margin_reached",
+				Message: "claim deadline margin reached mid-window; partial runs committed",
+			})
+			break
+		}
 		evidence, halt, err := c.fetchOne(ctx, target, token, run)
 		if err != nil {
+			if ctx.Err() != nil && len(window.Evidences) > 0 {
+				window.Truncated = true
+				window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
+					Key:     "claim:deadline_margin",
+					Reason:  "deadline_margin_reached",
+					Message: "claim deadline margin reached mid-window; partial runs committed",
+				})
+				break
+			}
 			return Window{}, err
 		}
 		if halt != nil {
@@ -82,8 +96,17 @@ func (c GitHubClient) FetchWindow(ctx context.Context, target ResolvedTarget, to
 		}
 		window.Evidences = append(window.Evidences, evidence)
 	}
-	if !window.RateLimited && len(window.Evidences) > 0 {
-		if err := c.fetchDeploymentsInto(ctx, target, token, &window); err != nil {
+	if runPage.LinkRejected {
+		warning := linkRejectedWarning("runs")
+		if len(window.Evidences) > 0 {
+			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, warning)
+		} else {
+			window.Warnings = append(window.Warnings, warning)
+		}
+	}
+	correlateGitHubRunTriggers(window.Evidences, window.Truncated || window.RateLimited)
+	if !window.RateLimited && ctx.Err() == nil {
+		if err := c.fetchDeploymentsInto(ctx, target, token, repoHTMLURL, &window); err != nil {
 			var limited RateLimitError
 			if errors.As(err, &limited) {
 				window.RateLimited = true
@@ -113,7 +136,7 @@ type fetchHalt struct {
 	retryAfter time.Duration
 }
 
-// fetchOne fetches one run's bounded jobs and artifacts and normalizes the
+// fetchOne fetches one run's paginated jobs and artifacts and normalizes the
 // run to Evidence. A throttled sub-page returns a halt with the run
 // committed partial; any other failure aborts the fetch.
 func (c GitHubClient) fetchOne(ctx context.Context, target ResolvedTarget, token string, run map[string]any) (Evidence, *fetchHalt, error) {
@@ -121,7 +144,7 @@ func (c GitHubClient) fetchOne(ctx context.Context, target ResolvedTarget, token
 	if err != nil {
 		return Evidence{}, nil, &RetryableError{Cause: err}
 	}
-	jobs, jobsPartial, err := c.fetchJobs(ctx, target, token, evidence.RunID)
+	jobs, err := c.fetchJobs(ctx, target, token, evidence.RunID)
 	if err != nil {
 		var limited RateLimitError
 		if errors.As(err, &limited) {
@@ -130,105 +153,39 @@ func (c GitHubClient) fetchOne(ctx context.Context, target ResolvedTarget, token
 		}
 		return Evidence{}, nil, classifyHTTPError(err)
 	}
-	artifacts, artifactsPartial, err := c.fetchArtifacts(ctx, target, token, evidence.RunID)
+	if jobs.LinkRejected {
+		evidence.Warnings = append(evidence.Warnings, linkRejectedWarning("run:"+evidence.RunID+":jobs"))
+	}
+	artifacts, err := c.fetchArtifacts(ctx, target, token, evidence.RunID)
 	if err != nil {
 		var limited RateLimitError
 		if errors.As(err, &limited) {
-			normalizeGitHubJobs(&evidence, jobs, jobsPartial)
+			normalizeGitHubJobs(&evidence, jobs.Items, jobs.Truncated)
 			evidence.ArtifactsPartial = true
 			return evidence, &fetchHalt{retryAfter: limited.RetryAfter}, nil
 		}
 		return Evidence{}, nil, classifyHTTPError(err)
 	}
-	normalizeGitHubJobs(&evidence, jobs, jobsPartial)
-	normalizeGitHubArtifacts(&evidence, run, artifacts, artifactsPartial)
+	if artifacts.LinkRejected {
+		evidence.Warnings = append(evidence.Warnings, linkRejectedWarning("run:"+evidence.RunID+":artifacts"))
+	}
+	normalizeGitHubJobs(&evidence, jobs.Items, jobs.Truncated)
+	normalizeGitHubArtifacts(&evidence, run, artifacts.Items, artifacts.Truncated)
 	return evidence, nil, nil
 }
 
-// fetchDeploymentsInto fetches the bounded deployments window and attaches
-// its normalized rows plus collection warnings to the first evidence. A
-// 403/404 refusal is the documented optional-permission shape (Deployments
-// read is a separate GitHub permission from Actions read): run facts stay
-// committed with an explicit permission warning instead of dropping the
-// generation.
-func (c GitHubClient) fetchDeploymentsInto(ctx context.Context, target ResolvedTarget, token string, window *Window) error {
-	deployments, truncated, err := c.fetchDeploymentPage(ctx, target, token)
-	if err != nil {
-		var httpErr HTTPError
-		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
-			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
-				Key:     "deployments:permission_denied",
-				Reason:  "deployment_permission_denied",
-				Message: "deployments read refused; run, job and artifact facts were still collected",
-			})
-			return nil
-		}
-		return classifyHTTPError(err)
-	}
-	rows := make([]DeploymentEvidence, 0, len(deployments))
-	for index, deployment := range deployments {
-		deploymentID, err := numericProviderID(deployment["id"])
-		if err != nil || strings.TrimSpace(deploymentID) == "" {
-			return &RetryableError{Cause: fmt.Errorf("github deployment.id: %v", deployment["id"])}
-		}
-		if anyString(deployment["sha"]) == "" || anyString(deployment["environment"]) == "" {
-			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
-				Key:     fmt.Sprintf("deployment:%d", index),
-				Reason:  "deployment_missing_required_field",
-				Message: "deployment metadata omitted provider id, sha, or environment",
-			})
-			continue
-		}
-		statuses, statusesPartial, err := c.fetchDeploymentStatuses(ctx, target, token, deploymentID)
-		if err != nil {
-			var httpErr HTTPError
-			if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
-				window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
-					Key:     "deployments:permission_denied",
-					Reason:  "deployment_permission_denied",
-					Message: "deployments read refused; run, job and artifact facts were still collected",
-				})
-				return nil
-			}
-			return classifyHTTPError(err)
-		}
-		normalized, err := normalizeGitHubDeployment(deployment, statuses)
-		if err != nil {
-			return &RetryableError{Cause: err}
-		}
-		rows = append(rows, normalized...)
-		if statusesPartial {
-			window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
-				Key:     "deployment:" + deploymentID + ":statuses:partial",
-				Reason:  "deployment_statuses_truncated",
-				Message: "deployment status window was truncated; a later transition may be missing",
-			})
-		}
-	}
-	window.Evidences[0].Deployments = rows
-	if truncated {
-		window.Evidences[0].Warnings = append(window.Evidences[0].Warnings, WarningEvidence{
-			Key:     "deployments:partial",
-			Reason:  "deployments_truncated",
-			Message: "additional deployments exist beyond the collected window",
-		})
-	}
-	return nil
-}
-
 // runsPageTruncated reports whether more workflow runs exist beyond the
-// fetched window. It ports the in-tree heuristic: the provider's exact
-// total_count wins when present, otherwise a full page implies more.
+// fetched window. The provider's exact total_count wins when present,
+// otherwise a full page implies more.
 func runsPageTruncated(totalCount, fetchedLen, maxRuns int) bool {
 	if totalCount > 0 {
 		return totalCount > fetchedLen
 	}
-	return fetchedLen == maxRuns
+	return fetchedLen >= maxRuns && maxRuns > 0
 }
 
-// effectiveBound resolves a fetch per_page: a non-positive configured
-// bound selects the caller default (the provider's own page default);
-// positive values pass through (caps are enforced at config load).
+// effectiveBound resolves a fetch window bound: a non-positive configured
+// bound selects the caller default; positive values pass through.
 func effectiveBound(raw, def int) int {
 	if raw <= 0 {
 		return def
@@ -236,92 +193,102 @@ func effectiveBound(raw, def int) int {
 	return raw
 }
 
-func (c GitHubClient) fetchRunPage(ctx context.Context, target ResolvedTarget, token string) ([]map[string]any, int, error) {
+func (c GitHubClient) fetchRunPage(ctx context.Context, target ResolvedTarget, token string) (pageResult, error) {
+	maxRuns := effectiveBound(target.MaxRuns, 10)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/repos/"+target.Repository+"/actions/runs",
-		map[string]string{"per_page": strconv.Itoa(effectiveBound(target.MaxRuns, 10))})
+		map[string]string{"per_page": strconv.Itoa(clampPerPage(maxRuns))})
 	if err != nil {
-		return nil, 0, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return pageResult{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var decoded struct {
-		TotalCount   int              `json:"total_count"`
-		WorkflowRuns []map[string]any `json:"workflow_runs"`
-	}
-	if err := c.getJSON(ctx, token, endpoint, &decoded); err != nil {
-		return nil, 0, fmt.Errorf("fetch github actions workflow runs: %w", err)
-	}
-	return decoded.WorkflowRuns, decoded.TotalCount, nil
+	return c.fetchPaginatedWrapped(ctx, target.APIBaseURL, token, endpoint, "workflow_runs", maxRuns, "fetch github actions workflow runs")
 }
 
-func (c GitHubClient) fetchJobs(ctx context.Context, target ResolvedTarget, token, runID string) ([]map[string]any, bool, error) {
+func (c GitHubClient) fetchJobs(ctx context.Context, target ResolvedTarget, token, runID string) (pageResult, error) {
+	maxJobs := effectiveBound(target.MaxJobs, 30)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/repos/"+target.Repository+"/actions/runs/"+runID+"/jobs",
-		map[string]string{"per_page": strconv.Itoa(effectiveBound(target.MaxJobs, 30))})
+		map[string]string{"per_page": strconv.Itoa(clampPerPage(maxJobs))})
 	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return pageResult{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var decoded struct {
-		TotalCount int              `json:"total_count"`
-		Jobs       []map[string]any `json:"jobs"`
+	page, err := c.fetchPaginatedWrapped(ctx, target.APIBaseURL, token, endpoint, "jobs", maxJobs, "fetch github actions jobs")
+	if err != nil {
+		return pageResult{}, err
 	}
-	if err := c.getJSON(ctx, token, endpoint, &decoded); err != nil {
-		return nil, false, fmt.Errorf("fetch github actions jobs: %w", err)
-	}
-	return decoded.Jobs, decoded.TotalCount > len(decoded.Jobs), nil
+	page.Truncated = page.Truncated || page.TotalCount > len(page.Items)
+	return page, nil
 }
 
-func (c GitHubClient) fetchArtifacts(ctx context.Context, target ResolvedTarget, token, runID string) ([]map[string]any, bool, error) {
+func (c GitHubClient) fetchArtifacts(ctx context.Context, target ResolvedTarget, token, runID string) (pageResult, error) {
+	maxArtifacts := effectiveBound(target.MaxArtifacts, 30)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/repos/"+target.Repository+"/actions/runs/"+runID+"/artifacts",
-		map[string]string{"per_page": strconv.Itoa(effectiveBound(target.MaxArtifacts, 30))})
+		map[string]string{"per_page": strconv.Itoa(clampPerPage(maxArtifacts))})
 	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+		return pageResult{}, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var decoded struct {
-		TotalCount int              `json:"total_count"`
-		Artifacts  []map[string]any `json:"artifacts"`
+	page, err := c.fetchPaginatedWrapped(ctx, target.APIBaseURL, token, endpoint, "artifacts", maxArtifacts, "fetch github actions artifacts")
+	if err != nil {
+		return pageResult{}, err
 	}
-	if err := c.getJSON(ctx, token, endpoint, &decoded); err != nil {
-		return nil, false, fmt.Errorf("fetch github actions artifacts: %w", err)
-	}
-	return decoded.Artifacts, decoded.TotalCount > len(decoded.Artifacts), nil
+	page.Truncated = page.Truncated || page.TotalCount > len(page.Items)
+	return page, nil
 }
 
-func (c GitHubClient) fetchDeploymentPage(ctx context.Context, target ResolvedTarget, token string) ([]map[string]any, bool, error) {
-	bound := effectiveBound(target.MaxDeployments, 10)
-	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
-		"/repos/"+target.Repository+"/deployments",
-		map[string]string{"per_page": strconv.Itoa(bound)})
-	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
+// fetchPaginatedWrapped follows GitHub's RFC 8288 Link: rel="next" header for
+// {"total_count": N, "<listKey>": [...]} endpoints up to bound items. A page
+// that exactly fills bound with no next link is complete, not truncated.
+func (c GitHubClient) fetchPaginatedWrapped(ctx context.Context, baseURL, token, endpoint, listKey string, bound int, op string) (pageResult, error) {
+	var result pageResult
+	visited := map[string]bool{endpoint: true}
+	for page := 0; page < maxPaginationPages && endpoint != "" && len(result.Items) < bound; page++ {
+		if page > 0 && ctx.Err() != nil {
+			result.Truncated = true
+			return result, nil
+		}
+		var body map[string]any
+		headers, err := c.getJSONWithHeaders(ctx, token, endpoint, &body)
+		if err != nil {
+			return pageResult{}, fmt.Errorf("%s: %w", op, err)
+		}
+		if tc := int(anyInt64(body["total_count"])); tc > result.TotalCount {
+			result.TotalCount = tc
+		}
+		var pageItems []map[string]any
+		if rawList, ok := body[listKey].([]any); ok {
+			pageItems = make([]map[string]any, 0, len(rawList))
+			for _, raw := range rawList {
+				if item, ok := raw.(map[string]any); ok {
+					pageItems = append(pageItems, item)
+				}
+			}
+		}
+		remaining := bound - len(result.Items)
+		if len(pageItems) > remaining {
+			result.Items = append(result.Items, pageItems[:remaining]...)
+			result.Truncated = true
+			return result, nil
+		}
+		result.Items = append(result.Items, pageItems...)
+		next, linkErr := nextPageURL(baseURL, headers, visited)
+		if linkErr != nil {
+			result.Truncated = true
+			result.LinkRejected = true
+			return result, nil
+		}
+		endpoint = next
 	}
-	var deployments []map[string]any
-	if err := c.getJSON(ctx, token, endpoint, &deployments); err != nil {
-		return nil, false, fmt.Errorf("fetch github deployments: %w", err)
-	}
-	return deployments, len(deployments) == bound, nil
+	result.Truncated = endpoint != ""
+	return result, nil
 }
 
-func (c GitHubClient) fetchDeploymentStatuses(ctx context.Context, target ResolvedTarget, token, deploymentID string) ([]map[string]any, bool, error) {
-	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
-		"/repos/"+target.Repository+"/deployments/"+deploymentID+"/statuses",
-		map[string]string{"per_page": strconv.Itoa(maxDeploymentStatuses)})
-	if err != nil {
-		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
-	}
-	var statuses []map[string]any
-	if err := c.getJSON(ctx, token, endpoint, &statuses); err != nil {
-		return nil, false, fmt.Errorf("fetch github deployment statuses: %w", err)
-	}
-	return statuses, len(statuses) == maxDeploymentStatuses, nil
-}
-
-func (c GitHubClient) getJSON(ctx context.Context, token, endpoint string, out any) error {
+func (c GitHubClient) getJSONWithHeaders(ctx context.Context, token, endpoint string, out any) (http.Header, error) {
 	client := c.HTTPClient
 	if client == nil {
 		client = defaultHTTPClient()
 	}
-	return getJSON(ctx, client, "github_actions", endpoint, func(r *http.Request) {
+	return getJSONWithHeaders(ctx, client, "github_actions", endpoint, func(r *http.Request) {
 		r.Header.Set("Accept", "application/vnd.github+json")
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-GitHub-Api-Version", "2022-11-28")

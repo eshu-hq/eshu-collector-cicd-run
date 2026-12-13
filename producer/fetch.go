@@ -186,17 +186,24 @@ func defaultHTTPClient() *http.Client {
 // becomes RateLimitError; other non-2xx become HTTPError. The error never
 // carries response bodies or credential values.
 func getJSON(ctx context.Context, client *http.Client, provider, endpoint string, setAuth func(*http.Request), out any, limited func(*http.Response) bool, retryAfter func(http.Header, time.Time) time.Duration) error {
+	_, err := getJSONWithHeaders(ctx, client, provider, endpoint, setAuth, out, limited, retryAfter)
+	return err
+}
+
+// getJSONWithHeaders is getJSON returning the response headers (for Link and
+// pagination metadata).
+func getJSONWithHeaders(ctx context.Context, client *http.Client, provider, endpoint string, setAuth func(*http.Request), out any, limited func(*http.Response) bool, retryAfter func(http.Header, time.Time) time.Duration) (http.Header, error) {
 	if client == nil {
 		client = defaultHTTPClient()
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return &RetryableError{Cause: err}
+		return nil, &RetryableError{Cause: err}
 	}
 	setAuth(request)
 	response, err := client.Do(request)
 	if err != nil {
-		return &RetryableError{Cause: err}
+		return nil, &RetryableError{Cause: err}
 	}
 	defer func() {
 		_ = response.Body.Close()
@@ -206,21 +213,21 @@ func getJSON(ctx context.Context, client *http.Client, provider, endpoint string
 		if delay <= 0 {
 			delay = time.Minute
 		}
-		return RateLimitError{RetryAfter: delay}
+		return nil, RateLimitError{RetryAfter: delay}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		httpErr := HTTPError{Provider: provider, StatusCode: response.StatusCode, RetryAfter: parseRetryAfterHeader(response.Header.Get("Retry-After"), time.Now())}
 		if response.StatusCode >= 500 {
-			return &RetryableError{Cause: httpErr}
+			return nil, &RetryableError{Cause: httpErr}
 		}
-		return httpErr
+		return nil, httpErr
 	}
 	decoder := json.NewDecoder(response.Body)
 	decoder.UseNumber()
 	if err := decoder.Decode(out); err != nil {
-		return &RetryableError{Cause: fmt.Errorf("decode %s response: %w", provider, err)}
+		return nil, &RetryableError{Cause: fmt.Errorf("decode %s response: %w", provider, err)}
 	}
-	return nil
+	return response.Header.Clone(), nil
 }
 
 // classifyHTTPError maps a provider HTTPError onto the claim outcome: auth

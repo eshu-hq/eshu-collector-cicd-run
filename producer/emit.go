@@ -94,6 +94,7 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 			Generation:      generation,
 		}, nil
 	}
+	generation.FreshnessHint = FreshnessHint(facts)
 	warningCount := countKind(facts, KindWarning)
 	if isPartial(evidence) {
 		return collector.Result{

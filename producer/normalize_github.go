@@ -35,6 +35,12 @@ func normalizeGitHubRun(run map[string]any) (Evidence, error) {
 	if raw, ok := run["actor"].(map[string]any); ok {
 		actor = raw
 	}
+	var triggeringActor map[string]any
+	if raw, ok := run["triggering_actor"].(map[string]any); ok {
+		triggeringActor = raw
+	}
+	workflowID, _ := numericProviderID(run["workflow_id"])
+	workflowPath := anyString(run["path"])
 	evidence := Evidence{
 		Provider:   string(ProviderGitHubActions),
 		RunID:      runID,
@@ -43,26 +49,33 @@ func normalizeGitHubRun(run map[string]any) (Evidence, error) {
 			FullName: anyString(repository["full_name"]),
 			HTMLURL:  anyString(repository["html_url"]),
 		},
-		RunName:   anyString(run["name"]),
-		RunNumber: runNumber,
-		Event:     anyString(run["event"]),
-		Status:    anyString(run["status"]),
-		Branch:    anyString(run["head_branch"]),
-		CommitSHA: anyString(run["head_sha"]),
-		RunURL:    anyString(run["html_url"]),
-		StartedAt: anyString(run["run_started_at"]),
-		UpdatedAt: anyString(run["updated_at"]),
-		Actor:     anyString(actor["login"]),
+		RunName:             anyString(run["name"]),
+		RunNumber:           runNumber,
+		WorkflowID:          workflowID,
+		WorkflowPath:        workflowPath,
+		Event:               anyString(run["event"]),
+		Status:              anyString(run["status"]),
+		Branch:              anyString(run["head_branch"]),
+		CommitSHA:           anyString(run["head_sha"]),
+		RunURL:              anyString(run["html_url"]),
+		StartedAt:           anyString(run["run_started_at"]),
+		UpdatedAt:           anyString(run["updated_at"]),
+		Actor:               anyString(actor["login"]),
+		TriggeringActor:     anyString(triggeringActor["login"]),
+		HeadCommit:          normalizeGitHubHeadCommit(run["head_commit"]),
+		PullRequests:        normalizeGitHubPullRequests(run["pull_requests"]),
+		ReferencedWorkflows: normalizeGitHubReferencedWorkflows(run["referenced_workflows"]),
 	}
 	evidence.Conclusion = anyString(run["conclusion"])
-	workflowID, _ := numericProviderID(run["workflow_id"])
-	if workflowID != "" || anyString(run["path"]) != "" || anyString(run["name"]) != "" {
+	if workflowID != "" || workflowPath != "" || anyString(run["name"]) != "" {
 		evidence.Workflow = &WorkflowEvidence{
-			ID:   workflowID,
-			Name: anyString(run["name"]),
-			Path: anyString(run["path"]),
+			ID:      workflowID,
+			Name:    anyString(run["name"]),
+			Path:    workflowPath,
+			Trigger: anyString(run["event"]),
 		}
 	}
+	evidence.Triggers = normalizeGitHubRunTriggers(run)
 	if evidence.Repository.FullName == "" || evidence.CommitSHA == "" {
 		evidence.Warnings = append(evidence.Warnings, WarningEvidence{
 			Key:     "run:anchors",
@@ -71,6 +84,147 @@ func normalizeGitHubRun(run map[string]any) (Evidence, error) {
 		})
 	}
 	return evidence, nil
+}
+
+func normalizeGitHubHeadCommit(raw any) *HeadCommitEvidence {
+	commit, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	sha := firstNonBlank(anyString(commit["id"]), anyString(commit["sha"]))
+	treeID := anyString(commit["tree_id"])
+	timestamp := anyString(commit["timestamp"])
+	var authorName, committerName string
+	if author, ok := commit["author"].(map[string]any); ok {
+		authorName = anyString(author["name"])
+	}
+	if committer, ok := commit["committer"].(map[string]any); ok {
+		committerName = anyString(committer["name"])
+	}
+	if sha == "" && treeID == "" && timestamp == "" && authorName == "" && committerName == "" {
+		return nil
+	}
+	return &HeadCommitEvidence{
+		SHA:           sha,
+		TreeID:        treeID,
+		Timestamp:     timestamp,
+		AuthorName:    authorName,
+		CommitterName: committerName,
+	}
+}
+
+func normalizeGitHubPullRequests(raw any) []PullRequestEvidence {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	out := make([]PullRequestEvidence, 0, len(items))
+	for _, item := range items {
+		pr, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		prID, _ := numericProviderID(pr["id"])
+		var headRef, headSHA, baseRef, baseSHA string
+		if head, ok := pr["head"].(map[string]any); ok {
+			headRef = anyString(head["ref"])
+			headSHA = anyString(head["sha"])
+		}
+		if base, ok := pr["base"].(map[string]any); ok {
+			baseRef = anyString(base["ref"])
+			baseSHA = anyString(base["sha"])
+		}
+		entry := PullRequestEvidence{
+			Number:                anyInt64(pr["number"]),
+			ProviderPullRequestID: prID,
+			URL:                   stripURLQuery(anyString(pr["url"])),
+			HeadRef:               headRef,
+			HeadSHA:               headSHA,
+			BaseRef:               baseRef,
+			BaseSHA:               baseSHA,
+		}
+		if entry.Number == 0 && entry.ProviderPullRequestID == "" && entry.URL == "" &&
+			entry.HeadRef == "" && entry.HeadSHA == "" && entry.BaseRef == "" && entry.BaseSHA == "" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func normalizeGitHubReferencedWorkflows(raw any) []ReferencedWorkflowEvidence {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	out := make([]ReferencedWorkflowEvidence, 0, len(items))
+	for _, item := range items {
+		wf, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		entry := ReferencedWorkflowEvidence{
+			Path: anyString(wf["path"]),
+			SHA:  anyString(wf["sha"]),
+			Ref:  anyString(wf["ref"]),
+		}
+		if entry.Path == "" && entry.SHA == "" && entry.Ref == "" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// normalizeGitHubRunTriggers returns the run's explicit upstream trigger
+// edges. TriggerEdge.SourceRunID is the upstream run's provider identifier,
+// so only run-ID-bearing sources qualify: an explicit triggers list and
+// triggering_workflow_run. referenced_workflows are reusable workflow
+// references (path@sha) the run called, not upstream runs, and stay on
+// ci.run as referenced_workflows instead of becoming trigger edges.
+func normalizeGitHubRunTriggers(run map[string]any) []TriggerEvidence {
+	var triggers []TriggerEvidence
+	if rawList, ok := run["triggers"].([]any); ok {
+		for _, raw := range rawList {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			sourceRunID, _ := numericProviderID(item["source_run_id"])
+			triggers = append(triggers, TriggerEvidence{
+				Kind:           firstNonBlank(anyString(item["trigger_kind"]), anyString(item["kind"])),
+				SourceProvider: firstNonBlank(anyString(item["source_provider"]), string(ProviderGitHubActions)),
+				SourceRunID:    sourceRunID,
+			})
+		}
+	}
+	if upstream, ok := run["triggering_workflow_run"].(map[string]any); ok {
+		if upstreamID, err := numericProviderID(upstream["id"]); err == nil && upstreamID != "" {
+			triggers = append(triggers, TriggerEvidence{
+				Kind:           "workflow_run",
+				SourceProvider: string(ProviderGitHubActions),
+				SourceRunID:    upstreamID,
+			})
+		}
+	}
+	return deduplicateTriggers(triggers)
+}
+
+func deduplicateTriggers(triggers []TriggerEvidence) []TriggerEvidence {
+	if len(triggers) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(triggers))
+	out := make([]TriggerEvidence, 0, len(triggers))
+	for _, trigger := range triggers {
+		key := trigger.Kind + "\x00" + trigger.SourceProvider + "\x00" + trigger.SourceRunID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, trigger)
+	}
+	return out
 }
 
 // normalizeGitHubJobs appends one run's bounded jobs to its evidence. Jobs
@@ -97,14 +251,21 @@ func normalizeGitHubJobs(evidence *Evidence, jobs []map[string]any, partial bool
 				}
 			}
 		}
+		envName := normalizeGitHubJobEnvironment(job["environment"])
+		deployStatus := anyString(job["deployment_status"])
+		if envName != "" && deployStatus == "" {
+			deployStatus = firstNonBlank(anyString(job["conclusion"]), anyString(job["status"]))
+		}
 		entry := JobEvidence{
-			ID:          jobID,
-			Name:        anyString(job["name"]),
-			Status:      anyString(job["status"]),
-			Conclusion:  anyString(job["conclusion"]),
-			StartedAt:   anyString(job["started_at"]),
-			CompletedAt: anyString(job["completed_at"]),
-			Labels:      labels,
+			ID:               jobID,
+			Name:             anyString(job["name"]),
+			Status:           anyString(job["status"]),
+			Conclusion:       anyString(job["conclusion"]),
+			StartedAt:        anyString(job["started_at"]),
+			CompletedAt:      anyString(job["completed_at"]),
+			Labels:           labels,
+			Environment:      envName,
+			DeploymentStatus: deployStatus,
 		}
 		if raw, ok := job["steps"].([]any); ok {
 			for _, rawStep := range raw {
@@ -304,4 +465,17 @@ func anyInt64(value any) int64 {
 func anyBool(value any) bool {
 	boolean, _ := value.(bool)
 	return boolean
+}
+
+// normalizeGitHubJobEnvironment extracts a job's target environment name from
+// either a plain string ("production") or a GitHub environment object
+// ({"name": "production"}).
+func normalizeGitHubJobEnvironment(raw any) string {
+	if text, ok := raw.(string); ok {
+		return strings.TrimSpace(text)
+	}
+	if obj, ok := raw.(map[string]any); ok {
+		return anyString(obj["name"])
+	}
+	return ""
 }
