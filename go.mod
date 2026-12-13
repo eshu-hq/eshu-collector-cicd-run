@@ -1,10 +1,10 @@
 module github.com/eshu-hq/eshu-collector-cicd-run
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4
-	github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.19
+	github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.24
 )
 
 require gopkg.in/yaml.v3 v3.0.1

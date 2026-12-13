@@ -287,7 +287,7 @@ func TestFetchWindowRejectsUnknownProvider(t *testing.T) {
 
 	var handler Handler
 	_, err := handler.fetchWindow(context.Background(), handlerClaim(),
-		producer.ResolvedTarget{Provider: "bogus"}, "token")
+		producer.ResolvedTarget{Provider: "bogus"}, "token", 0)
 	if err == nil {
 		t.Fatal("fetchWindow(bogus provider) = nil, want fail-closed")
 	}

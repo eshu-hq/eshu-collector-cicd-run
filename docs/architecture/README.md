@@ -12,7 +12,7 @@ The workhorse is the `producer/` package: provider fetching and normalization fo
 
 ## Tech stack
 
-The binary is a static, pure-Go build. The [Dockerfile](../../Dockerfile) compiles `./cmd/collector` with `CGO_ENABLED=0` and `-trimpath` on `golang:1.26.11-alpine`, then copies the result onto a distroless static base (`gcr.io/distroless/static-debian12:nonroot`) with no shell and no package manager. It runs as user `65532`, and the entrypoint serves one claim from stdin by default (`--sdk-stdio`), with `seed --dest DIR` as the self-install path an init container uses.
+The binary is a static, pure-Go build. The [Dockerfile](../../Dockerfile) compiles `./cmd/collector` with `CGO_ENABLED=0` and `-trimpath` on `golang:1.26.12-alpine`, then copies the result onto a distroless static base (`gcr.io/distroless/static-debian12:nonroot`) with no shell and no package manager. It runs as user `65532`, and the entrypoint serves one claim from stdin by default (`--sdk-stdio`), with `seed --dest DIR` as the self-install path an init container uses.
 
 ## Versions it pins
 
@@ -20,9 +20,9 @@ Exact versions from `go.mod`. Please don't substitute another SDK line.
 
 | Module | Version |
 | --- | --- |
-| Go | `1.26.11` |
-| `github.com/eshu-hq/eshu-sdk/collector` | `v0.2.0-rc.1` |
-| `github.com/eshu-hq/eshu-sdk/factschema` | `v0.1.0-rc.5` |
+| Go | `1.26.12` |
+| `github.com/eshu-hq/eshu-sdk/collector` | `v0.2.0-rc.4` |
+| `github.com/eshu-hq/eshu-sdk/factschema` | `v0.1.0-rc.24` |
 | `gopkg.in/yaml.v3` | `v3.0.1` |
 
-The component ID is `dev.eshu.collector.cicd-run`, version `0.1.2`, collector kind `ci_cd_run`. It declares support for Eshu core `>=0.0.5 <0.2.0` and speaks `collector-sdk/v1alpha1` over the process adapter, all recorded in [manifest.yaml](../../manifest.yaml). Check that range against your core version before enabling it. A mismatch makes the host refuse the component.
+The component ID is `dev.eshu.collector.cicd-run`, version `0.2.0`, collector kind `ci_cd_run`. It declares support for Eshu core `>=0.0.5 <0.2.0` and speaks `collector-sdk/v1alpha1` over the process adapter, all recorded in [manifest.yaml](../../manifest.yaml). Check that range against your core version before enabling it. A mismatch makes the host refuse the component.

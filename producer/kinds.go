@@ -17,10 +17,11 @@ const CollectorKind = "ci_cd_run"
 const ProducerID = "dev.eshu.collector.cicd-run"
 
 // ProducerVersion is the collector artifact version. It is NOT
-// a published SDK pin; the SDK pins live in go.mod. 0.1.2 carries the
-// fork-ii fetch port (provider fetch in-satellite per eshu-hq/eshu#9337);
-// no emitted kind, schema, or scope changed.
-const ProducerVersion = "0.1.2"
+// a published SDK pin; the SDK pins live in go.mod. 0.2.0 adds
+// content-digest freshness, canonical repository IDs, bounded pagination,
+// live trigger/environment observations, org discovery, and request config
+// budget enforcement.
+const ProducerVersion = "0.2.0"
 
 // SchemaVersion is the first CI/CD run fact schema. Every emitted kind is
 // versioned at 1.0.0, matching facts.CICDSchemaVersion in the core.

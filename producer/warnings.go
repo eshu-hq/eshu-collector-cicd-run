@@ -77,3 +77,26 @@ func warningFact(ctx emissionContext, provider Provider, evidence Evidence, warn
 	})
 	return newFact(ctx, KindWarning, stableKey, strings.TrimSpace(warning.Key), payload, nil), nil
 }
+
+// scopeWarningFact builds a ci.warning fact not bound to a specific run (for
+// example deployment-window warnings when zero runs returned, org-discovery
+// truncation, or claim budget truncation). Kept map-built because ci.warning
+// is intentionally untyped in factschema/cicdrun/v1.
+func scopeWarningFact(ctx emissionContext, provider Provider, warning WarningEvidence) collector.Fact {
+	reason := strings.TrimSpace(warning.Reason)
+	key := strings.TrimSpace(warning.Key)
+	payload := map[string]any{
+		"collector_instance_id": ctx.collectorInstance,
+		"provider":              string(provider),
+		"reason":                reason,
+		"message":               redactSensitiveText(strings.TrimSpace(warning.Message)),
+		"partial_generation":    true,
+	}
+	stableKey := identity.StableID(KindWarning, map[string]any{
+		"key":      key,
+		"provider": string(provider),
+		"reason":   reason,
+		"scope_id": ctx.claim.Scope.ID,
+	})
+	return newFact(ctx, KindWarning, stableKey, key, payload, nil)
+}

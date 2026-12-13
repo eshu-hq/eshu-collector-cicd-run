@@ -22,6 +22,12 @@ type Window struct {
 	// Evidences holds one entry per fetched run or pipeline, newest first
 	// as the provider returns them.
 	Evidences []Evidence
+	// Deployments holds window-level deployments not attached to an
+	// Evidence entry (for example when zero workflow runs returned, or in
+	// org-wide multi-repo collection).
+	Deployments []DeploymentEvidence
+	// Warnings holds window-level warnings not bound to a single run.
+	Warnings []WarningEvidence
 	// Truncated marks the max_runs window ceiling: the provider reports
 	// more runs beyond the fetched window.
 	Truncated bool
@@ -97,7 +103,7 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 			}, nil
 		}
 	}
-	if len(live) == 0 {
+	if len(live) == 0 && len(window.Deployments) == 0 && len(window.Warnings) == 0 {
 		return collector.Result{
 			ProtocolVersion: collector.ProtocolVersionV1Alpha1,
 			State:           collector.ResultUnchanged,
@@ -112,8 +118,8 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 		observedAt:        now,
 		sourceURI:         target.SourceURI,
 	}
-	facts := make([]collector.Fact, 0, len(live))
-	partial := window.Truncated || window.RateLimited
+	facts := make([]collector.Fact, 0, len(live)+len(window.Deployments)+len(window.Warnings))
+	partial := window.Truncated || window.RateLimited || len(window.Warnings) > 0
 	for _, evidence := range live {
 		runFacts, err := buildFacts(claim, target, config.InstanceID, evidence, now)
 		if err != nil {
@@ -124,7 +130,21 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 			partial = true
 		}
 	}
-	facts = appendWindowWarnings(ctx, target.Provider, live[0], facts, window.Truncated, window.RateLimited)
+	for _, deployment := range window.Deployments {
+		fact, err := deploymentFact(ctx, target.Provider, Evidence{}, deployment)
+		if err != nil {
+			return collector.Result{}, err
+		}
+		facts = append(facts, fact)
+	}
+	for _, warning := range window.Warnings {
+		facts = append(facts, scopeWarningFact(ctx, target.Provider, warning))
+	}
+	if len(live) > 0 {
+		facts = appendWindowWarnings(ctx, target.Provider, live[0], facts, window.Truncated, window.RateLimited)
+	} else {
+		facts = appendScopeWindowWarnings(ctx, target.Provider, window.Warnings, facts, window.Truncated, window.RateLimited)
+	}
 	facts = deduplicateFacts(facts)
 	if len(facts) == 0 {
 		return collector.Result{
@@ -134,6 +154,7 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 			Generation:      generation,
 		}, nil
 	}
+	generation.FreshnessHint = FreshnessHint(facts)
 	if partial {
 		return collector.Result{
 			ProtocolVersion: collector.ProtocolVersionV1Alpha1,
@@ -196,6 +217,28 @@ func appendWindowWarnings(ctx emissionContext, provider Provider, anchor Evidenc
 			continue
 		}
 		facts = append(facts, fact)
+	}
+	return facts
+}
+
+func appendScopeWindowWarnings(ctx emissionContext, provider Provider, existing []WarningEvidence, facts []collector.Fact, truncated, rateLimited bool) []collector.Fact {
+	present := map[string]bool{}
+	for _, warning := range existing {
+		present[strings.TrimSpace(warning.Reason)] = true
+	}
+	if rateLimited && !present["rate_limited"] {
+		facts = append(facts, scopeWarningFact(ctx, provider, WarningEvidence{
+			Key:     "provider:rate_limited",
+			Reason:  "rate_limited",
+			Message: "provider rate limited; partial window committed",
+		}))
+	}
+	if truncated && !present["runs_truncated"] {
+		facts = append(facts, scopeWarningFact(ctx, provider, WarningEvidence{
+			Key:     "runs:truncated",
+			Reason:  "runs_truncated",
+			Message: "run window truncated at max_runs ceiling",
+		}))
 	}
 	return facts
 }

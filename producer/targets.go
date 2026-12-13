@@ -21,27 +21,7 @@ func splitTargets(instance desiredInstance, getenv func(string) string) ([]Resol
 	if err := json.Unmarshal([]byte(instance.Configuration), &decoded); err != nil {
 		return nil, nil, fmt.Errorf("decode ci/cd run collector configuration: %w", err)
 	}
-	githubTargets := make([]ResolvedTarget, 0, len(decoded.Targets))
-	gitlabTargets := make([]ResolvedTarget, 0, len(decoded.Targets))
-	for i, target := range decoded.Targets {
-		switch provider := strings.TrimSpace(target.Provider); provider {
-		case "", string(ProviderGitHubActions):
-			mapped, err := mapGitHubTarget(target, getenv)
-			if err != nil {
-				return nil, nil, fmt.Errorf("targets[%d]: %w", i, err)
-			}
-			githubTargets = append(githubTargets, mapped)
-		case string(ProviderGitLabCI):
-			mapped, err := mapGitLabTarget(target, getenv)
-			if err != nil {
-				return nil, nil, fmt.Errorf("targets[%d]: %w", i, err)
-			}
-			gitlabTargets = append(gitlabTargets, mapped)
-		default:
-			return nil, nil, fmt.Errorf("targets[%d]: unsupported ci/cd run provider %q", i, target.Provider)
-		}
-	}
-	return githubTargets, gitlabTargets, nil
+	return resolveTargetSlice(decoded.Targets, getenv)
 }
 
 // mapGitHubTarget resolves one github_actions target. The credential
@@ -111,7 +91,8 @@ func resolvedGitHubTarget(target targetJSON, mode, token, appID, installationID,
 	if err := ValidateGitHubAuth(mode, token, appID, installationID, privateKey); err != nil {
 		return ResolvedTarget{}, err
 	}
-	repository := strings.Trim(target.Repository, "/")
+	organization := strings.Trim(strings.TrimSpace(target.Organization), "/")
+	repository := strings.Trim(strings.TrimSpace(target.Repository), "/")
 	maxRuns, err := resolveMaxRuns(target.MaxRuns)
 	if err != nil {
 		return ResolvedTarget{}, err
@@ -128,9 +109,18 @@ func resolvedGitHubTarget(target targetJSON, mode, token, appID, installationID,
 	if err != nil {
 		return ResolvedTarget{}, err
 	}
+	maxRepositories, err := resolveMaxRepositories(target.MaxRepositories)
+	if err != nil {
+		return ResolvedTarget{}, err
+	}
+	defaultURI := "https://github.com/" + repository
+	if repository == "" && organization != "" {
+		defaultURI = "https://github.com/" + organization
+	}
 	return ResolvedTarget{
 		Provider:                ProviderGitHubActions,
 		ScopeID:                 strings.TrimSpace(target.ScopeID),
+		Organization:            organization,
 		Repository:              repository,
 		Token:                   token,
 		AuthMode:                mode,
@@ -139,11 +129,12 @@ func resolvedGitHubTarget(target targetJSON, mode, token, appID, installationID,
 		GitHubAppPrivateKey:     privateKey,
 		Allowed:                 cleanStrings(target.AllowedRepositories),
 		APIBaseURL:              strings.TrimRight(strings.TrimSpace(target.APIBaseURL), "/"),
-		SourceURI:               strings.TrimSpace(firstNonBlank(target.SourceURI, "https://github.com/"+repository)),
+		SourceURI:               strings.TrimSpace(firstNonBlank(target.SourceURI, defaultURI)),
 		MaxRuns:                 maxRuns,
 		MaxJobs:                 maxJobs,
 		MaxArtifacts:            maxArtifacts,
 		MaxDeployments:          maxDeployments,
+		MaxRepositories:         maxRepositories,
 	}, nil
 }
 

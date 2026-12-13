@@ -53,6 +53,7 @@ type desiredInstance struct {
 type targetJSON struct {
 	Provider                   string   `json:"provider"`
 	ScopeID                    string   `json:"scope_id"`
+	Organization               string   `json:"organization"`
 	Repository                 string   `json:"repository"`
 	TokenEnv                   string   `json:"token_env"`
 	AuthMode                   string   `json:"auth_mode"`
@@ -66,6 +67,7 @@ type targetJSON struct {
 	MaxJobs                    int      `json:"max_jobs"`
 	MaxArtifacts               int      `json:"max_artifacts"`
 	MaxDeployments             int      `json:"max_deployments"`
+	MaxRepositories            int      `json:"max_repositories"`
 	SourceURI                  string   `json:"source_uri"`
 }
 
@@ -81,6 +83,7 @@ type targetJSON struct {
 type ResolvedTarget struct {
 	Provider                Provider
 	ScopeID                 string
+	Organization            string
 	Repository              string
 	Token                   string
 	AuthMode                string
@@ -94,6 +97,7 @@ type ResolvedTarget struct {
 	MaxJobs                 int
 	MaxArtifacts            int
 	MaxDeployments          int
+	MaxRepositories         int
 }
 
 // Config is the claimed-runtime configuration for one ci_cd_run instance:
@@ -339,6 +343,16 @@ func resolveMaxArtifacts(raw int) (int, error) {
 	}
 	if raw < 0 || raw > maxArtifactPages {
 		return 0, fmt.Errorf("max_artifacts must be between 0 and %d (0 uses the default of %d)", maxArtifactPages, defaultMaxArtifacts)
+	}
+	return raw, nil
+}
+
+func resolveMaxRepositories(raw int) (int, error) {
+	if raw == 0 {
+		return defaultMaxOrgRepos, nil
+	}
+	if raw < 0 || raw > hardMaxOrgRepos {
+		return 0, fmt.Errorf("max_repositories must be between 0 and %d (0 uses the default of %d)", hardMaxOrgRepos, defaultMaxOrgRepos)
 	}
 	return raw, nil
 }

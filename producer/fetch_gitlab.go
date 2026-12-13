@@ -123,22 +123,19 @@ func pipelinesPageTruncated(total, fetchedLen, maxRuns int) bool {
 }
 
 func (c GitLabClient) fetchPipelineList(ctx context.Context, target ResolvedTarget, token string) ([]map[string]any, int, error) {
+	maxRuns := effectiveBound(target.MaxRuns, 10)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/projects/"+url.PathEscape(target.Repository)+"/pipelines",
 		map[string]string{
-			"per_page": strconv.Itoa(effectiveBound(target.MaxRuns, 10)),
+			"per_page": strconv.Itoa(clampPerPage(maxRuns)),
 			"order_by": "id",
 			"sort":     "desc",
 		})
 	if err != nil {
 		return nil, 0, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var decoded []map[string]any
-	total, err := c.getJSON(ctx, token, endpoint, &decoded)
-	if err != nil {
-		return nil, 0, fmt.Errorf("fetch gitlab ci pipelines: %w", err)
-	}
-	return decoded, total, nil
+	items, total, _, err := c.fetchPaginatedList(ctx, target.APIBaseURL, token, endpoint, maxRuns, "fetch gitlab ci pipelines")
+	return items, total, err
 }
 
 func (c GitLabClient) fetchPipelineDetail(ctx context.Context, target ResolvedTarget, token, pipelineID string) (map[string]any, error) {
@@ -155,39 +152,73 @@ func (c GitLabClient) fetchPipelineDetail(ctx context.Context, target ResolvedTa
 }
 
 func (c GitLabClient) fetchJobs(ctx context.Context, target ResolvedTarget, token, pipelineID string) ([]map[string]any, bool, error) {
+	maxJobs := effectiveBound(target.MaxJobs, 30)
 	endpoint, err := joinURL("api_base_url", target.APIBaseURL,
 		"/projects/"+url.PathEscape(target.Repository)+"/pipelines/"+url.PathEscape(pipelineID)+"/jobs",
-		map[string]string{"per_page": strconv.Itoa(effectiveBound(target.MaxJobs, 30))})
+		map[string]string{"per_page": strconv.Itoa(clampPerPage(maxJobs))})
 	if err != nil {
 		return nil, false, &TerminalError{Reason: ReasonActivation, Cause: err}
 	}
-	var decoded []map[string]any
-	total, err := c.getJSON(ctx, token, endpoint, &decoded)
+	items, total, hasMore, err := c.fetchPaginatedList(ctx, target.APIBaseURL, token, endpoint, maxJobs, "fetch gitlab ci jobs")
 	if err != nil {
-		return nil, false, fmt.Errorf("fetch gitlab ci jobs: %w", err)
+		return nil, false, err
 	}
-	return decoded, total > len(decoded), nil
+	return items, total > len(items) || hasMore, nil
 }
 
-// getJSON issues one authenticated GET, decodes the JSON body, and
-// returns GitLab's X-Total pagination value (0 when absent or
-// unparseable, per pipelinesPageTruncated's contract). It mirrors the
-// in-tree getJSONWithTotal: GitLab pagination rides a header, not a body
-// wrapper, so the shared body-only helper cannot serve here.
+func (c GitLabClient) fetchPaginatedList(ctx context.Context, baseURL, token, endpoint string, bound int, op string) ([]map[string]any, int, bool, error) {
+	var all []map[string]any
+	total := 0
+	visited := map[string]bool{endpoint: true}
+	for page := 0; page < maxPaginationPages && endpoint != "" && len(all) < bound; page++ {
+		if page > 0 && ctx.Err() != nil {
+			return all, total, true, nil
+		}
+		var decoded []map[string]any
+		pageTotal, headers, err := c.getJSONWithHeaders(ctx, token, endpoint, &decoded)
+		if err != nil {
+			return nil, 0, false, fmt.Errorf("%s: %w", op, err)
+		}
+		if pageTotal > total {
+			total = pageTotal
+		}
+		remaining := bound - len(all)
+		if len(decoded) > remaining {
+			all = append(all, decoded[:remaining]...)
+			return all, total, true, nil
+		}
+		all = append(all, decoded...)
+		next, linkErr := nextPageURL(baseURL, headers, visited)
+		if linkErr != nil {
+			return all, total, true, nil
+		}
+		if next != "" && len(all) >= bound {
+			return all, total, true, nil
+		}
+		endpoint = next
+	}
+	return all, total, endpoint != "", nil
+}
+
 func (c GitLabClient) getJSON(ctx context.Context, token, endpoint string, out any) (int, error) {
+	total, _, err := c.getJSONWithHeaders(ctx, token, endpoint, out)
+	return total, err
+}
+
+func (c GitLabClient) getJSONWithHeaders(ctx context.Context, token, endpoint string, out any) (int, http.Header, error) {
 	client := c.HTTPClient
 	if client == nil {
 		client = defaultHTTPClient()
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, &RetryableError{Cause: err}
+		return 0, nil, &RetryableError{Cause: err}
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("PRIVATE-TOKEN", token)
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, &RetryableError{Cause: err}
+		return 0, nil, &RetryableError{Cause: err}
 	}
 	defer func() {
 		_ = response.Body.Close()
@@ -197,22 +228,22 @@ func (c GitLabClient) getJSON(ctx context.Context, token, endpoint string, out a
 		if delay <= 0 {
 			delay = time.Minute
 		}
-		return 0, RateLimitError{RetryAfter: delay}
+		return 0, nil, RateLimitError{RetryAfter: delay}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		httpErr := HTTPError{Provider: "gitlab_ci", StatusCode: response.StatusCode, RetryAfter: parseRetryAfterHeader(response.Header.Get("Retry-After"), time.Now())}
 		if response.StatusCode >= 500 {
-			return 0, &RetryableError{Cause: httpErr}
+			return 0, nil, &RetryableError{Cause: httpErr}
 		}
-		return 0, httpErr
+		return 0, nil, httpErr
 	}
 	total, _ := strconv.Atoi(strings.TrimSpace(response.Header.Get("X-Total")))
 	decoder := json.NewDecoder(response.Body)
 	decoder.UseNumber()
 	if err := decoder.Decode(out); err != nil {
-		return 0, &RetryableError{Cause: fmt.Errorf("decode gitlab_ci response: %w", err)}
+		return 0, nil, &RetryableError{Cause: fmt.Errorf("decode gitlab_ci response: %w", err)}
 	}
-	return total, nil
+	return total, response.Header.Clone(), nil
 }
 
 func gitlabRateLimited(response *http.Response) bool {

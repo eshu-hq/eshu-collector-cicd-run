@@ -15,11 +15,8 @@ import (
 // (go/internal/collector/cicdrun on the 8854 PREP branch) by feeding its
 // real fixture entry points the same logical observation the golden
 // evidence builders in this file carry, and dumping kind/stable-key/
-// payload. The port must reproduce every key byte-identically, except
-// ci.pipeline_definition (see expected-diverge note). Payload spot checks
-// cover every field the Evidence seam carries; repository_id must be
-// ABSENT from every port payload until the SDK exports
-// CanonicalRepositoryID (cutover blocker on #8854).
+// payload. The port reproduces every key byte-identically, including
+// ci.pipeline_definition now that canonical repository_id is derived in-band.
 
 func goldenGitHubEvidence() Evidence {
 	return Evidence{
@@ -160,9 +157,6 @@ func goldenFactsByKind(t *testing.T, scope string, evidence Evidence) map[string
 			t.Fatalf("duplicate kind %q in golden emission", fact.Kind)
 		}
 		byKind[fact.Kind] = fact
-		if _, present := fact.Payload["repository_id"]; present {
-			t.Errorf("kind %q payload carries repository_id: SDK helper not yet exported, must stay absent", fact.Kind)
-		}
 	}
 	return byKind
 }
@@ -181,15 +175,16 @@ func TestParityGoldenGitHubKeys(t *testing.T) {
 			t.Errorf("kind %q stable key = %q, want in-tree golden %q", kind, fact.StableKey, want)
 		}
 	}
-	// Expected-diverge: the in-tree pipeline key folds the canonical
-	// repository_id; the port must NOT match it (matching would mean a
-	// locally minted divergent id). provider_repository_id still matches.
 	pipeline := byKind[KindPipelineDefinition]
-	if pipeline.StableKey == goldenGitHubPipelineKey {
-		t.Errorf("pipeline_definition key matches in-tree: expected-diverge violated (repository_id must stay unset)")
+	if pipeline.StableKey != goldenGitHubPipelineKey {
+		t.Errorf("pipeline_definition key = %q, want in-tree golden %q", pipeline.StableKey, goldenGitHubPipelineKey)
 	}
 	if got := pipeline.Payload["provider_repository_id"]; got != "github.com/example-org/example-repo" {
 		t.Errorf("pipeline provider_repository_id = %v, want github.com/example-org/example-repo", got)
+	}
+	wantRepoID := canonicalRepositoryID("https://github.com/example-org/example-repo")
+	if got := pipeline.Payload["repository_id"]; got != wantRepoID {
+		t.Errorf("pipeline repository_id = %v, want %q", got, wantRepoID)
 	}
 }
 
@@ -236,11 +231,9 @@ func TestParityGoldenGitHubPayloads(t *testing.T) {
 	if got := byKind[KindDeploymentEvent].Payload["production_environment"]; got != true {
 		t.Errorf("deployment production_environment = %v, want true", got)
 	}
-	// The run's correlation anchors omit the repository anchor: the port
-	// cannot compute the canonical repository_id, so it emits exactly the
-	// commit + run anchors rather than a wrong triple.
-	if got := byKind[KindRun].Payload["correlation_anchors"]; !equalStrings(got.([]string), []string{"abc123def456", "123456"}) {
-		t.Errorf("run correlation_anchors = %v, want [sha run] without repository anchor", got)
+	wantRepoID := canonicalRepositoryID("https://github.com/example-org/example-repo")
+	if got := byKind[KindRun].Payload["correlation_anchors"]; !equalStrings(got.([]string), []string{wantRepoID, "abc123def456", "123456"}) {
+		t.Errorf("run correlation_anchors = %v, want [repoID sha run]", got)
 	}
 }
 

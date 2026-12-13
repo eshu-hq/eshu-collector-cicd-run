@@ -4,7 +4,7 @@ Start by copying [config.example.yaml](../../config.example.yaml) from the repos
 
 The file has three parts. `host` names the job identity Eshu plans, `process` says how Eshu starts the binary, and `config.targets` holds this collector's provider targets. One activation covers the targets of one `ci_cd_run` instance, and each target keeps its own scope ID.
 
-One quirk first, because it surprises people. At runtime this collector reads its activation from the process environment, not from the request: `ESHU_COLLECTOR_INSTANCES_JSON` holds the instance list, in the operator shape shared with the built-in collector. Only the per-claim host token (for `host_minted` targets) arrives on the request config. Lease and heartbeat settings also come from the environment: `ESHU_CICD_RUN_CLAIM_LEASE_TTL` (default 60s) and `ESHU_CICD_RUN_HEARTBEAT_INTERVAL` (default 20s). The heartbeat must be shorter than the lease or startup fails.
+At runtime this collector reads target configuration from `request.Config` (`targets` or single-target fields such as `repository` / `organization`) when present, and otherwise falls back to the process environment (`ESHU_COLLECTOR_INSTANCES_JSON`). Per-claim budgets (`limits.max_records_per_claim`, `limits.max_result_bytes`, `limits.deadline_margin_seconds`) and the per-claim host token (for `host_minted` targets) also arrive on `request.Config`. Lease and heartbeat settings load from the environment: `ESHU_CICD_RUN_CLAIM_LEASE_TTL` (default 60s) and `ESHU_CICD_RUN_HEARTBEAT_INTERVAL` (default 20s). The heartbeat must be shorter than the lease or startup fails.
 
 | Target key | Meaning |
 | --- | --- |
