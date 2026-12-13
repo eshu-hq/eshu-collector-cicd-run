@@ -264,3 +264,40 @@ func TestCorrelateGitHubRunTriggersTruncatedWindowEmitsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestCorrelateGitHubRunTriggersUntimestampedCandidateBlocksValidEarlierCandidate(t *testing.T) {
+	evidences := []Evidence{
+		{
+			Provider:   "github_actions",
+			RunID:      "500",
+			WorkflowID: "50",
+			Event:      "workflow_run",
+			CommitSHA:  fetchTestSHA,
+			StartedAt:  "2026-10-27T01:00:00Z",
+			Repository: RepositoryEvidence{FullName: "example/repo"},
+		},
+		{
+			Provider:   "github_actions",
+			RunID:      "498",
+			WorkflowID: "41",
+			Event:      "push",
+			CommitSHA:  fetchTestSHA,
+			StartedAt:  "2026-10-27T00:30:00Z",
+			Repository: RepositoryEvidence{FullName: "example/repo"},
+		},
+		{
+			Provider:   "github_actions",
+			RunID:      "499",
+			WorkflowID: "42",
+			Event:      "push",
+			CommitSHA:  fetchTestSHA,
+			StartedAt:  "",
+			Repository: RepositoryEvidence{FullName: "example/repo"},
+		},
+	}
+
+	correlateGitHubRunTriggers(evidences, false)
+	if len(evidences[0].Triggers) != 0 {
+		t.Fatalf("evidences[0].Triggers = %+v, want none when an untimestamped candidate coexists with a valid earlier candidate", evidences[0].Triggers)
+	}
+}
