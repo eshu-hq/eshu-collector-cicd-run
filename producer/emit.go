@@ -25,9 +25,10 @@ func IsCancelled(err error) bool {
 	return errors.Is(err, errCancelled)
 }
 
-// RepositoryEvidence carries the provider-shaped repository locator the
-// normalized fact payloads derive provenance from.
-
+// BuildResult authorizes the claim binding, then maps provider evidence
+// to the collector result: terminal or retryable evidence
+// short-circuits, empty evidence completes unchanged, and partial
+// windows yield partial results.
 func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth Authorizer) (collector.Result, error) {
 	if auth == nil {
 		return collector.Result{}, fmt.Errorf("authorizer is required: %w", errGrantDenied)
@@ -132,15 +133,6 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 // inside buildGitLabFacts) do NOT mark partial: a whole generation can
 // carry them and still complete, exactly as the in-tree GitLab path
 // commits normally.
-
-// isPartial reports whether the observed window was degraded. Explicit
-// Evidence.Warnings are provider-attached degradation signals by
-// construction (mirroring the in-tree provider_warning partial reason),
-// so they mark the generation partial. Synthesized shape warnings that
-// match the real API (for example GitLab's artifact digest warning, added
-// inside buildGitLabFacts) do NOT mark partial: a whole generation can
-// carry them and still complete, exactly as the in-tree GitLab path
-// commits normally.
 func isPartial(evidence Evidence) bool {
 	return evidence.RateLimited || evidence.Truncated || evidence.JobsPartial || evidence.ArtifactsPartial || len(evidence.Warnings) > 0
 }
@@ -154,8 +146,6 @@ func countKind(facts []collector.Fact, kind string) int {
 	}
 	return count
 }
-
-// emissionContext carries the claim-bound fields every fact shares.
 
 // emissionContext carries the claim-bound fields every fact shares.
 type emissionContext struct {
@@ -196,13 +186,6 @@ func buildFacts(claim collector.Claim, target ResolvedTarget, instanceID string,
 	return deduplicateFacts(facts), nil
 }
 
-// appendTransportWarnings synthesizes one ci.warning fact per set
-// transport-level partial flag (rate-limit cut, runs-window truncation,
-// partial sub-pages) unless the caller already supplied that reason.
-// Reason vocabulary mirrors recordPartialGeneration's reasons
-// (runs_truncated, rate_limited) and the fixture normalizers'
-// jobs:partial / artifacts:partial warnings.
-
 // sharedPayload mirrors the in-tree sharedPayload/gitlabSharedPayload:
 // the collector boundary fields every fact in one claim shares.
 func sharedPayload(ctx emissionContext, provider Provider, runID, attempt string) map[string]any {
@@ -220,12 +203,6 @@ func defaultAttempt(attempt string) string {
 	}
 	return strings.TrimSpace(attempt)
 }
-
-// newFact maps one normalized payload to the SDK Fact shape: stable_key
-// from the fixture stable key, source_ref bound to
-// the claim scope and committed generation, payload from the
-// factschema.EncodeCICD* contract payload, redactions from the URL/text
-// sanitizers.
 
 // newFact maps one normalized payload to the SDK Fact shape: stable_key
 // from the fixture stable key, source_ref bound to
@@ -266,10 +243,6 @@ func defaultSourceURI(target ResolvedTarget) string {
 // mergeContractPayload merges a typed factschema encoding into the raw
 // payload without overwriting caller-set fields. It mirrors the in-tree
 // encode_helpers merge.
-
-// mergeContractPayload merges a typed factschema encoding into the raw
-// payload without overwriting caller-set fields. It mirrors the in-tree
-// encode_helpers merge.
 func mergeContractPayload(payload map[string]any, encode func() (map[string]any, error)) error {
 	encoded, err := encode()
 	if err != nil {
@@ -286,9 +259,6 @@ func mergeContractPayload(payload map[string]any, encode func() (map[string]any,
 func stringPtr(value string) *string {
 	return &value
 }
-
-// optionalString returns nil for a blank value, matching the DeploymentEvent
-// contract's *string "omitempty" optional fields.
 
 // optionalString returns nil for a blank value, matching the DeploymentEvent
 // contract's *string "omitempty" optional fields.

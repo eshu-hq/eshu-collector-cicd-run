@@ -14,15 +14,12 @@ import (
 // url.Parse surfaces User or RawQuery; non-hierarchical (opaque) values
 // are dropped when the authority spelling carries userinfo.
 //
-// OPEN GAP (P1): the opaque-userinfo predicate lives in-tree only
-// (go/internal/urlredact.CarriesUserinfo, consulted by the published SDK
-// as the unexported opaqueHasAuthority in
-// github.com/eshu-hq/eshu-sdk/collector@v0.1.0-rc.3/validation.go:267).
-// The SDK exports no equivalent, so this port approximates the opaque
-// case with a conservative local check and relies on the SDK Validator as
-// the fail-closed backstop (ValidateResult rejects any source_ref URI
-// carrying credentials). If the SDK exports the predicate, adopt it and
-// drop the local check.
+// OPEN GAP (P1): the opaque-userinfo predicate is not exported by the
+// SDK, so this port approximates the opaque case with a conservative
+// local check and relies on the SDK Validator as the fail-closed
+// backstop (ValidateResult rejects any source_ref URI carrying
+// credentials). If the SDK exports the predicate, adopt it and drop the
+// local check.
 func stripSensitiveURL(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {

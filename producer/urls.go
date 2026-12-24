@@ -109,8 +109,7 @@ func parseURLHostPath(projectURL string) (string, error) {
 // providerRepositoryID returns the raw provider-level repository locator
 // (for example "github.com/example-org/example-repo"), preserved as
 // provenance alongside the canonical repository_id. It mirrors the
-// in-tree helper without the core-owned canonical derivation; see the
-// repository_id gap note on pipelineDefinitionFact.
+// in-tree helper without the core-owned canonical derivation.
 func providerRepositoryID(ctx emissionContext, provider Provider, evidence Evidence) string {
 	switch provider {
 	case ProviderGitLabCI:

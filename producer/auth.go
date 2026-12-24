@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// AuthModeTokenEnv selects a static Bearer token resolved at startup.
+	// AuthModeTokenEnv selects a static token resolved from the environment at startup.
 	AuthModeTokenEnv = "token_env"
 	// AuthModeHostMinted selects the per-claim host token on the request config.
 	AuthModeHostMinted = "host_minted"

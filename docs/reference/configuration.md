@@ -29,7 +29,7 @@ Windows count as cut short only when the provider says more exists: a `rel="next
 
 Secrets never go in the config file. Each `github_actions` target picks exactly one shape with `auth_mode`, and `gitlab_ci` targets serve `token_env` only.
 
-With `token_env` (the default), you use a static token. `token_env` names an environment variable the worker process already has, so `token_env: GITHUB_TOKEN` means "read the token from the variable called `GITHUB_TOKEN`." It's sent as `Authorization: Bearer`.
+With `token_env` (the default), you use a static token. `token_env` names an environment variable the worker process already has, so `token_env: GITHUB_TOKEN` means "read the token from the variable called `GITHUB_TOKEN`." It's sent as `Authorization: Bearer` on `github_actions` and as `PRIVATE-TOKEN` on `gitlab_ci`.
 
 With `host_minted`, nothing is resolved at load. The host injects one GitHub App installation token per claim on the request config as `host_github_app_token: {token, scope_id}`, and the collector spends it as the Bearer token for that claim. A missing, blank, mis-shaped, or wrong-scope token object fails the claim with a matching `invalid_config` reason. The [guides](../guides/README.md) list each one.
 

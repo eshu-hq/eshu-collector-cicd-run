@@ -12,8 +12,7 @@ import (
 	cicdrunv1 "github.com/eshu-hq/eshu-sdk/factschema/cicdrun/v1"
 )
 
-// TestTypedAndMapBuiltKindPartition pins Arbiter Decision 5 on
-// eshu-collector-cicd-run#30:
+// TestTypedAndMapBuiltKindPartition pins the typed vs map-built ci.* kind partition:
 //   - All 6 emitted typed ci_cd_run kinds encode through factschema.EncodeCICD*
 //     and round-trip cleanly through factschema.DecodeCICD*.
 //   - ci.workflow_image_evidence is the 7th typed ci_cd_run kind in factschema,
