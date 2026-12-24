@@ -6,12 +6,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/eshu-hq/eshu-sdk/collector/seed"
 )
 
 func TestRunDispatchesSeedSubcommand(t *testing.T) {
@@ -51,33 +50,13 @@ func TestRunSeedFailsWhenDestIsAFile(t *testing.T) {
 func TestSelectImageRefMatrix(t *testing.T) {
 	t.Parallel()
 
-	if got := selectImageRef("", nil); got != "" {
-		t.Errorf("selectImageRef(unset, nil getenv) = %q, want empty", got)
+	if got := seed.SelectImageRef("", ""); got != "" {
+		t.Errorf("SelectImageRef(unset) = %q, want empty", got)
 	}
-	if got := selectImageRef("flag-ref\n", func(string) string { return "env-ref" }); got != "flag-ref" {
-		t.Errorf("selectImageRef() = %q, want the flag value with one newline trimmed", got)
+	if got := seed.SelectImageRef("flag-ref\n", "env-ref"); got != "flag-ref" {
+		t.Errorf("SelectImageRef() = %q, want the flag value with one newline trimmed", got)
 	}
-	if got := selectImageRef("", func(string) string { return "env-ref\n" }); got != "env-ref" {
-		t.Errorf("selectImageRef() = %q, want the environment value with one newline trimmed", got)
-	}
-}
-
-func TestWriteAtomicFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	if err := writeAtomic(filepath.Join(t.TempDir(), "missing-dir", "f"), 0o644, func(io.Writer) error {
-		return nil
-	}); err == nil {
-		t.Error("writeAtomic(uncreatable temp) = nil, want failure")
-	}
-	boom := errors.New("boom")
-	dir := t.TempDir()
-	if err := writeAtomic(filepath.Join(dir, "f"), 0o644, func(io.Writer) error {
-		return boom
-	}); err == nil {
-		t.Error("writeAtomic(failing write) = nil, want the write error")
-	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
-		t.Errorf("writeAtomic left %v (err %v), want the temp file removed", entries, err)
+	if got := seed.SelectImageRef("", "env-ref\n"); got != "env-ref" {
+		t.Errorf("SelectImageRef() = %q, want the environment value with one newline trimmed", got)
 	}
 }

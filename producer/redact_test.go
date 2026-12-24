@@ -5,6 +5,8 @@ package producer
 
 import (
 	"testing"
+
+	"github.com/eshu-hq/eshu-sdk/collector/urlredact"
 )
 
 // URL sanitizer contract: credential- or query-bearing values never reach a
@@ -37,7 +39,10 @@ func TestStripSensitiveURLDropsCredentialsAndQueries(t *testing.T) {
 	}
 }
 
-func TestCarriesOpaqueUserinfoFlagsAuthorityCredentials(t *testing.T) {
+// TestSDKCarriesUserinfoPinsTheOpaqueCredentialRule pins the shared
+// urlredact.CarriesUserinfo behaviour the sanitizers now rely on, including
+// credential-bearing values net/url cannot parse, which must fail closed.
+func TestSDKCarriesUserinfoPinsTheOpaqueCredentialRule(t *testing.T) {
 	t.Parallel()
 	vectors := []struct {
 		name string
@@ -46,17 +51,20 @@ func TestCarriesOpaqueUserinfoFlagsAuthorityCredentials(t *testing.T) {
 	}{
 		{"opaque credential before path", "svc:SECRET@host/x", true},
 		{"opaque credential without path", "svc:SECRET@host", true},
-		{"hierarchical url has no opaque userinfo", "https://gitlab.example.com/group/project", false},
+		{"hierarchical url has no userinfo", "https://gitlab.example.com/group/project", false},
+		{"hierarchical url with userinfo", "https://user:secret@gitlab.example.com/x", true},
 		{"plain path has none", "group/project", false},
 		{"at after path separator is not userinfo", "scheme:opaque/path@host", false},
 		{"at after query cut is not userinfo", "scheme:opaque?x@host", false},
 		{"empty has none", "", false},
+		{"unparseable credential-bearing value fails closed", "http://user:SECRET@[::1", true},
+		{"malformed port with credential fails closed", "https://user:SECRET@host:notaport/x", true},
 	}
 	for _, vector := range vectors {
 		t.Run(vector.name, func(t *testing.T) {
 			t.Parallel()
-			if got := carriesOpaqueUserinfo(vector.raw); got != vector.want {
-				t.Fatalf("carriesOpaqueUserinfo(%q) = %v, want %v", vector.raw, got, vector.want)
+			if got := urlredact.CarriesUserinfo(vector.raw); got != vector.want {
+				t.Fatalf("CarriesUserinfo(%q) = %v, want %v", vector.raw, got, vector.want)
 			}
 		})
 	}

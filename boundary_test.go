@@ -171,7 +171,7 @@ func TestForbiddenGoModEntriesDetectsEveryForm(t *testing.T) {
 		want  []string
 	}{
 		"clean": {
-			goMod: "module x\n\nrequire (\n\tgithub.com/eshu-hq/eshu-sdk/collector v0.1.0-rc.3\n\tgithub.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.5\n\tgopkg.in/yaml.v3 v3.0.1\n)\n",
+			goMod: "module x\n\nrequire (\n\tgithub.com/eshu-hq/eshu-sdk/collector v0.2.0\n\tgithub.com/eshu-hq/eshu-sdk/factschema v0.1.0\n\tgopkg.in/yaml.v3 v3.0.1\n)\n",
 		},
 		"core in a block": {
 			goMod: "module x\n\nrequire (\n\t" + coreModulePath + " v0.0.1\n)\n",

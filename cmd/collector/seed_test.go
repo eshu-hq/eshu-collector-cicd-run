@@ -6,8 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +13,7 @@ import (
 	"testing"
 
 	collector "github.com/eshu-hq/eshu-collector-cicd-run"
+	"github.com/eshu-hq/eshu-sdk/collector/seed"
 )
 
 const goodImage = "ghcr.io/eshu-hq/eshu-collector-cicd-run@sha256:" +
@@ -24,122 +23,6 @@ func writeFile(t *testing.T, path string, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestSeedWritesBinaryAndManifestAndIsIdempotent(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	executable := filepath.Join(dir, "self")
-	writeFile(t, executable, "binary-bytes-v1", 0o600)
-	dest := filepath.Join(dir, "nested", "component")
-	manifest := []byte("kind: ComponentPackage\n")
-
-	digest, err := seed(dest, executable, manifest)
-	if err != nil {
-		t.Fatalf("seed() error = %v", err)
-	}
-	sum := sha256.Sum256([]byte("binary-bytes-v1"))
-	if digest != hex.EncodeToString(sum[:]) {
-		t.Fatalf("digest = %s", digest)
-	}
-	assertSeeded(t, dest, "binary-bytes-v1", string(manifest))
-
-	// A second run, and a run over stale files, converges on the same state.
-	writeFile(t, filepath.Join(dest, "collector"), "stale", 0o600)
-	writeFile(t, filepath.Join(dest, "manifest.yaml"), "stale", 0o600)
-	for range 2 {
-		if _, err := seed(dest, executable, manifest); err != nil {
-			t.Fatalf("re-seed error = %v", err)
-		}
-		assertSeeded(t, dest, "binary-bytes-v1", string(manifest))
-	}
-	entries, err := os.ReadDir(dest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("destination holds %d entries, want exactly collector and manifest.yaml", len(entries))
-	}
-}
-
-func assertSeeded(t *testing.T, dest string, binary string, manifest string) {
-	t.Helper()
-	info, err := os.Stat(filepath.Join(dest, "collector"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o755 {
-		t.Fatalf("binary mode = %v, want 0755", info.Mode().Perm())
-	}
-	got, err := os.ReadFile(filepath.Join(dest, "collector"))
-	if err != nil || string(got) != binary {
-		t.Fatalf("binary content = %q (err %v)", got, err)
-	}
-	info, err = os.Stat(filepath.Join(dest, "manifest.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o644 {
-		t.Fatalf("manifest mode = %v, want 0644", info.Mode().Perm())
-	}
-	got, err = os.ReadFile(filepath.Join(dest, "manifest.yaml"))
-	if err != nil || string(got) != manifest {
-		t.Fatalf("manifest content = %q (err %v)", got, err)
-	}
-}
-
-func TestSeedRefusesBadInput(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	executable := filepath.Join(dir, "self")
-	writeFile(t, executable, "x", 0o600)
-	if _, err := seed("  ", executable, nil); err == nil {
-		t.Error("seed() with no destination error = nil")
-	}
-	if _, err := seed(filepath.Join(dir, "d"), filepath.Join(dir, "missing"), nil); err == nil {
-		t.Error("seed() with a missing executable error = nil")
-	}
-	blocker := filepath.Join(dir, "file")
-	writeFile(t, blocker, "x", 0o600)
-	if _, err := seed(filepath.Join(blocker, "sub"), executable, nil); err == nil {
-		t.Error("seed() under a regular file error = nil")
-	}
-}
-
-func TestManifestForStampsOnlyADigestPinnedImage(t *testing.T) {
-	t.Parallel()
-
-	got, err := manifestFor(collector.ManifestYAML, goodImage)
-	if err != nil {
-		t.Fatalf("manifestFor() error = %v", err)
-	}
-	if !bytes.Contains(got, []byte("image: "+goodImage+"\n")) {
-		t.Fatalf("stamped manifest lacks the image:\n%s", got)
-	}
-	if bytes.Contains(got, []byte("sha256:"+strings.Repeat("0", 64))) {
-		t.Fatal("the placeholder digest survived stamping")
-	}
-	if len(got) <= len(collector.ManifestYAML)-200 {
-		t.Fatal("stamping must not drop manifest lines")
-	}
-	unchanged, err := manifestFor(collector.ManifestYAML, "")
-	if err != nil || !bytes.Equal(unchanged, collector.ManifestYAML) {
-		t.Fatalf("an empty --image-ref must leave the manifest untouched (err %v)", err)
-	}
-	for _, bad := range []string{
-		"ghcr.io/eshu-hq/eshu-collector-cicd-run:latest", "ghcr.io/x@sha256:abc", "ghcr.io/x@sha256:" + strings.Repeat("G", 64),
-		"ghcr.io/x@sha256:" + strings.Repeat("A", 64), "a b@sha256:" + strings.Repeat("a", 64), "@sha256:" + strings.Repeat("a", 64),
-		"a@@sha256:" + strings.Repeat("a", 64), "ghcr.io/x@sha256:" + strings.Repeat("a", 64) + " trailing",
-	} {
-		if _, err := manifestFor(collector.ManifestYAML, bad); err == nil {
-			t.Errorf("manifestFor(%q) error = nil, want rejection", bad)
-		}
-	}
-	if _, err := manifestFor([]byte("spec: {}\n"), goodImage); err == nil {
-		t.Error("a manifest with no artifact image must not be stamped")
 	}
 }
 
@@ -203,23 +86,6 @@ func TestSeedFromTheBuiltBinary(t *testing.T) {
 	}
 }
 
-// TestStampImageReplacesLiterally calls the replacement directly with a value
-// the pattern would never admit, so the literal-replacement guarantee does not
-// rest on the pattern alone: a template replacement would expand "$1" and
-// "${0}" inside the reference.
-func TestStampImageReplacesLiterally(t *testing.T) {
-	t.Parallel()
-
-	ref := "reg.invalid/$1/${0}@sha256:" + strings.Repeat("b", 64)
-	got, err := stampImage(collector.ManifestYAML, ref)
-	if err != nil {
-		t.Fatalf("stampImage() error = %v", err)
-	}
-	if !bytes.Contains(got, []byte("image: "+ref+"\n")) {
-		t.Fatalf("the reference was not written literally:\n%s", got)
-	}
-}
-
 func TestSeedImageRefFlagWinsOverEnvironment(t *testing.T) {
 	t.Parallel()
 
@@ -230,7 +96,7 @@ func TestSeedImageRefFlagWinsOverEnvironment(t *testing.T) {
 		dest := filepath.Join(t.TempDir(), "component")
 		var out bytes.Buffer
 		err := runSeed(append([]string{"--dest", dest}, args...), &out, func(key string) string {
-			if key == imageRefEnv {
+			if key == seed.ImageRefEnv {
 				return env
 			}
 			return ""
