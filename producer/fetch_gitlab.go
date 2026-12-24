@@ -16,10 +16,9 @@ import (
 )
 
 // GitLabClient fetches bounded GitLab CI/CD pipeline metadata through
-// GitLab's REST API. It ports gitlabciruntime.GitLabClient (pipeline list
-// plus detail plus bounded jobs per pipeline; job artifacts ride inline)
-// into the satellite, normalizing into the producer.Evidence seam instead
-// of the in-tree PipelineSnapshot maps.
+// GitLab's REST API (pipeline list plus detail plus bounded jobs per
+// pipeline; job artifacts ride inline), normalizing into the Evidence
+// seam.
 type GitLabClient struct {
 	// HTTPClient overrides the fetch transport (nil means a bounded
 	// 30-second client). It exists as the fake-server test seam.
@@ -28,7 +27,7 @@ type GitLabClient struct {
 
 // FetchWindow returns the target project's most recent pipelines (bounded
 // by MaxRuns) with bounded jobs each, normalized to one Evidence per
-// pipeline. Outcomes follow the SHIM_MAP table like the GitHub fetch: a
+// pipeline. Outcomes follow the same table as the GitHub fetch: a
 // committed prefix with truncation or throttling signals partial; a
 // first-request throttle, transport fault, or malformed payload is
 // retryable; refusals and missing projects are terminal

@@ -43,7 +43,7 @@ config:
   # github_app (github_actions only; gitlab_ci serves token_env only);
   # shapes never mix. host_minted resolves nothing here: the host injects
   # one installation token per claim on the request config. host_token_file
-  # was removed (#9337): any configured value fails closed at load.
+  # was removed: any configured value fails closed at load.
   targets:
     - provider: github_actions
       scope_id: ci-cd:github-actions:example-org/example-repo

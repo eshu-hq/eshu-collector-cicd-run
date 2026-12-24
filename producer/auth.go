@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	// AuthModeTokenEnv selects a static Bearer token resolved at startup.
+	// AuthModeTokenEnv selects a static token resolved from the environment at startup.
 	AuthModeTokenEnv = "token_env"
-	// AuthModeHostMinted selects the host token file resolved on each claim.
+	// AuthModeHostMinted selects the per-claim host token on the request config.
 	AuthModeHostMinted = "host_minted"
 	// AuthModeGitHubApp selects a fresh installation token per claim.
 	AuthModeGitHubApp = "github_app"
@@ -19,7 +19,7 @@ const (
 
 // NormalizeAuthMode lowercases and trims an operator auth_mode value. A
 // blank value selects AuthModeTokenEnv, preserving the pre-App operator
-// shape. It mirrors the in-tree validateTarget normalization.
+// shape.
 func NormalizeAuthMode(mode string) string {
 	normalized := strings.ToLower(strings.TrimSpace(mode))
 	if normalized == "" {
@@ -30,8 +30,8 @@ func NormalizeAuthMode(mode string) string {
 
 // ValidateGitHubAuth enforces the fail-closed credential-shape contract
 // for one resolved github_actions target: exactly one credential shape
-// per auth mode, never mixed. It ports validateTargetAuth from the
-// in-tree runtime, minus the retired host_token_file: host_minted
+// per auth mode, never mixed. The retired host_token_file is not
+// accepted: host_minted
 // credentials arrive per claim on the request config (ResolveHostToken),
 // so no file path is carried here in any mode.
 func ValidateGitHubAuth(mode, token, appID, installationID, privateKey string) error {
@@ -94,8 +94,7 @@ func resolveAppCredentialRef(getenv func(string) string, field, envName string) 
 
 // ClassifyProviderStatusCode maps one provider HTTP status to the
 // MetricProviderRequests status_class for the target's auth mode. It
-// ports classifyProviderStatusForMode from the in-tree runtime to a
-// stdlib-only pure function the host fetch loop calls: direct-App
+// is a stdlib-only pure function the host fetch loop calls: direct-App
 // 401/403/404 reads are auth_error, host-denied 401 refusals are
 // auth_denied, rate limiting stays rate_limited, and every other status
 // — including static-token failures — keeps the generic error class.

@@ -28,7 +28,7 @@ func splitTargets(instance desiredInstance, getenv func(string) string) ([]Resol
 // resolves from the environment at startup into runtime-only fields; the
 // error names the env reference, never the value. It ports the in-tree
 // mapTarget auth-mode branching: exactly one credential shape per mode,
-// fail-closed on any mix. host_token_file is retired (#9337): any
+// fail-closed on any mix. host_token_file is retired: any
 // configured value fails closed with removal guidance, in every mode.
 // host_minted resolves no credential at load (the per-claim token arrives
 // on the request config); direct github_app resolves the App triple for

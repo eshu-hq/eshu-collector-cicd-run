@@ -11,9 +11,8 @@ import (
 // It matches scope.CollectorCICDRun ("ci_cd_run") in the core.
 const CollectorKind = "ci_cd_run"
 
-// ProducerID is the first-party producer identity the core-issued grant
-// will bind (see PRODUCER_GRANT_DRAFT in the in-tree PREP). DRAFT: not
-// issued, not stored, not enforced.
+// ProducerID is the first-party producer identity that a core-issued
+// grant binds. It matches metadata.id in manifest.yaml.
 const ProducerID = "dev.eshu.collector.cicd-run"
 
 // ProducerVersion is the collector artifact version. It is NOT
@@ -37,7 +36,7 @@ const (
 	ProviderGitLabCI Provider = "gitlab_ci"
 )
 
-// Kind constants. The nine emitted kinds match SHIM_MAP section 2 exactly;
+// Kind constants. The nine emitted kinds are declared in manifest.yaml;
 // ci.workflow_image_evidence is family-declared but git-collector-owned,
 // so this producer must never declare or emit it.
 const (
@@ -54,7 +53,7 @@ const (
 )
 
 // EmittedKinds returns the nine kinds this producer may declare and emit,
-// in SHIM_MAP declaration order.
+// in manifest declaration order.
 func EmittedKinds() []string {
 	return []string{
 		KindPipelineDefinition,

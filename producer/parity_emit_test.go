@@ -255,9 +255,8 @@ func TestParityCredentialedURIFailsSDKValidation(t *testing.T) {
 	}
 }
 
-// testAuthorizer is the test-only stand-in for a core-issued grant: this
-// repository ships a library only, so library use must attach an
-// authorizer (DenyAllAuthorizer until #6709 issuance lands).
+// testAuthorizer (declared in parity_test.go) is the test-only stand-in
+// for host grant admission.
 
 func (testAuthorizer) Authorize(claim collector.Claim) error {
 	if strings.TrimSpace(claim.FencingToken) == "" {

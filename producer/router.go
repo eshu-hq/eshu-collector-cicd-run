@@ -18,14 +18,13 @@ import (
 var ErrScopeNotRegistered = errors.New("scope has no registered provider source")
 
 // claimIDPrefix namespaces every claim this producer mints. The prefix is
-// part of the parity fixture: the #4047 gate reproduces it exactly.
+// part of the parity fixture and must not change.
 const claimIDPrefix = "ci-cd-run-claim-"
 
 var fallbackClaimSequence uint64
 
 // NewClaimID mints a unique claim identity in the ci-cd-run-claim-
-// namespace: crypto-rand hex with a monotonic fallback. It mirrors the
-// in-tree service.go newClaimID.
+// namespace: crypto-rand hex with a monotonic fallback.
 func NewClaimID() string {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err == nil {

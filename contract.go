@@ -16,8 +16,8 @@ const (
 	// CollectorKind is the durable collector family name for CI/CD run
 	// facts. Claims for any other kind are foreign and never emit.
 	CollectorKind = producer.CollectorKind
-	// SourceSystem is the source system name facts carry. It mirrors the
-	// in-tree envelope, which records the collector kind.
+	// SourceSystem is the source system name facts carry; it records the
+	// collector kind.
 	SourceSystem = producer.CollectorKind
 	// MetricsPrefix is the component-owned metric prefix the manifest
 	// declares. Nothing in this repository emits a metric under it yet;

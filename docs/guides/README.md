@@ -34,7 +34,7 @@ The collector writes one bounded diagnostic line per failed claim to standard er
 
 ## Troubleshoot a failing feed
 
-If claims end at `invalid_config.target_scope_mismatch`, no registered target serves that claim scope, so check the instance JSON in `ESHU_COLLECTOR_INSTANCES_JSON` first rather than the request. The `missing_`, `empty_`, `shape`, and `scope_mismatch` host-token reasons each point at a different way the per-claim token object can be wrong, and all of them are wiring faults on the host side. `provider_denied` and `provider_not_found` are the provider answering 401/403 or 404, so check the credential's repository access before anything else. And if a repository looks oddly quiet, remember that an unchanged or empty window returns `unchanged` with no fact writes. That's expected, not an outage.
+If claims end at `invalid_config.target_scope_mismatch`, no registered target serves that claim scope. When targets arrive on the request, check each target's `scope_id` in `request.Config` first (and `allowed_repositories` on GitHub, which also excludes repositories with this reason); when using the process-environment fallback, check the instance JSON in `ESHU_COLLECTOR_INSTANCES_JSON` instead. The `missing_`, `empty_`, `shape`, and `scope_mismatch` host-token reasons each point at a different way the per-claim token object can be wrong, and all of them are wiring faults on the host side. `provider_denied` and `provider_not_found` are the provider answering 401/403 or 404, so check the credential's repository access before anything else. And if a repository looks oddly quiet, remember that an unchanged or empty window returns `unchanged` with no fact writes. That's expected, not an outage.
 
 ## Release a new version
 

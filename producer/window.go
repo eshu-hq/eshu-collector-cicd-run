@@ -14,8 +14,7 @@ import (
 // Window is one fetched provider window for a claim: one normalized
 // Evidence per run or pipeline in provider order, plus the window-level
 // degradation signals the composer turns into partial-generation warnings.
-// It ports the in-tree RunPage/PipelinePage window shape onto the
-// Evidence seam: the emission builders consume each entry unchanged.
+// The emission builders consume each entry unchanged.
 type Window struct {
 	// Provider is the fetching provider and must match the bound target.
 	Provider Provider
@@ -37,7 +36,7 @@ type Window struct {
 }
 
 // BuildWindowResult maps one authorized claim plus its fetched window to
-// the SDK Result the host commits, following the SHIM_MAP outcome table
+// the SDK Result the host commits, following the outcome table
 // across the whole window:
 //
 //	envelopes committed                          → complete

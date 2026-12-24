@@ -9,13 +9,13 @@ import (
 	"github.com/eshu-hq/eshu-sdk/collector"
 )
 
-// Golden parity vectors for eshu-hq/eshu#8854.
+// Golden parity vectors.
 //
-// Every stable key below was cut from the in-tree producer
-// (go/internal/collector/cicdrun on the 8854 PREP branch) by feeding its
-// real fixture entry points the same logical observation the golden
-// evidence builders in this file carry, and dumping kind/stable-key/
-// payload. The port reproduces every key byte-identically, including
+// Every stable key below was recorded from the reference producer by
+// feeding its fixture entry points the same logical observation the
+// golden evidence builders in this file carry, and dumping
+// kind/stable-key/payload. This producer reproduces every key
+// byte-identically, including
 // ci.pipeline_definition now that canonical repository_id is derived in-band.
 
 func goldenGitHubEvidence() Evidence {
@@ -117,11 +117,9 @@ func goldenGitLabEvidence() Evidence {
 	}
 }
 
-// In-tree golden stable keys, cut from go/internal/collector/cicdrun on the
-// 8854 PREP branch (same logical observation as the builders above).
-// ci.pipeline_definition is the single expected-diverge: the in-tree key
-// folds the canonical repository_id, which the port cannot compute until
-// the SDK exports CanonicalRepositoryID.
+// Golden stable keys for the same logical observation as the builders
+// above, including ci.pipeline_definition, whose key folds the canonical
+// repository_id this package now derives in-band.
 var (
 	goldenGitHubKeys = map[string]string{
 		KindRun:                    "439044d2d02007495126a1d37d032d75d7efe3247fb453ff7bf7a9a1d03e225c",

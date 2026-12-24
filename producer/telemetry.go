@@ -3,15 +3,15 @@
 
 package producer
 
-// Telemetry signal names the external producer must preserve verbatim
-// (SHIM_MAP section 4). Instance IDs, repository names, target URLs,
+// Telemetry signal names this producer preserves verbatim. Instance IDs,
+// repository names, target URLs,
 // token values, and raw API payloads must never appear in metric labels.
 //
 // No-Observability-Change: the eshu_dp_ci_cd_run_* counters, the fetch
 // duration histogram, and the two spans already cover the claimed path.
 // Emission of these signals stays host-side (the host additionally
-// records grant decisions per emission per #6709); this package only locks
-// the names so a future exporter cannot drift from the in-tree contract.
+// records grant decisions per emission); this package only locks the
+// names so a future exporter cannot drift from that contract.
 const (
 	// SpanObserve is emitted per claim observation.
 	SpanObserve = "cicd_run.observe"
@@ -31,7 +31,7 @@ const (
 
 // Metric label names. Provider values are "github_actions" |
 // "gitlab_ci"; status_class and fact_kind carry only the bounded
-// vocabularies in SHIM_MAP section 4.
+// vocabularies locked by this package.
 const (
 	// LabelProvider is the provider dimension.
 	LabelProvider = "provider"
@@ -43,8 +43,7 @@ const (
 	LabelReason = "reason"
 )
 
-// Partial-reason vocabulary for MetricPartialGenerations, mirroring
-// recordPartialGeneration in the in-tree runtime.
+// Partial-reason vocabulary for MetricPartialGenerations.
 const (
 	// ReasonJobsTruncated marks truncated job pages.
 	ReasonJobsTruncated = "jobs_truncated"
@@ -54,18 +53,17 @@ const (
 	ReasonProviderWarning = "provider_warning"
 	// ReasonRunsTruncated marks a full runs window.
 	ReasonRunsTruncated = "runs_truncated"
-	// ReasonRunsBackfillGap marks a #5429 cross-cycle gap.
+	// ReasonRunsBackfillGap marks a cross-cycle gap.
 	ReasonRunsBackfillGap = "runs_backfill_gap"
 	// ReasonDeploymentsTruncated marks a full Deployments API window.
 	ReasonDeploymentsTruncated = "deployments_truncated"
 )
 
-// Provider status-class vocabulary for MetricProviderRequests,
-// mirroring classifyProviderStatus/classifyProviderStatusForMode in the
-// in-tree runtime (#9146 App-auth wiring): direct-App credential/mint
-// errors and provider-read 401/403/404 use auth_error; host-token file
-// or mandatory authentication refusals use auth_denied; static-token
-// errors retain error. See ClassifyProviderStatusCode.
+// Provider status-class vocabulary for MetricProviderRequests:
+// direct-App credential/mint errors and provider-read 401/403/404 use
+// auth_error; host-token or mandatory authentication refusals use
+// auth_denied; static-token errors retain error. See
+// ClassifyProviderStatusCode.
 const (
 	// StatusClassRateLimited marks provider throttling.
 	StatusClassRateLimited = "rate_limited"

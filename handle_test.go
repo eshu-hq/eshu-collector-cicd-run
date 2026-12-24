@@ -152,9 +152,8 @@ func failureClass(t *testing.T, result sdk.Result) string {
 	return result.Statuses[0].FailureClass
 }
 
-// The fetch port's core regression: a claim with NO evidence key fetches
-// live and emits facts, instead of terminal-failing invalid_config the
-// way the missing host fetch loop forced before (#9337).
+// A claim with NO evidence key fetches live and emits facts, instead of
+// terminal-failing invalid_config.
 func TestHandleFetchesWithoutEvidenceKey(t *testing.T) {
 	t.Parallel()
 
