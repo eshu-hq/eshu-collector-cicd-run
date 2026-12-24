@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Package collector is the standalone CI/CD run collector: the fetch plus
-// emission halves of the in-tree collector-cicd-run (#8854) on the
-// published SDK pair (collector v0.1.0-rc.3, factschema v0.1.0-rc.5).
+// Package collector is the standalone CI/CD run collector. It fetches a
+// bounded GitHub Actions or GitLab CI window and emits ci.* facts on the
+// published SDK pair in go.mod (collector v0.2.0-rc.4, factschema v0.1.0-rc.27).
 //
 // With no arguments (or --sdk-stdio) the cmd/collector binary serves one
 // claim: it reads one collector-sdk/v1alpha1 request from stdin and writes

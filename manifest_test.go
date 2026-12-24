@@ -100,7 +100,7 @@ func TestManifestMatchesProducerContract(t *testing.T) {
 		t.Error("manifest declares no artifacts")
 	}
 	// schemalessKinds are registry-declared ci kinds with no shipped
-	// fixture-pack schema (eshu-hq/eshu#9329). They must declare no
+	// fixture-pack schema. They must declare no
 	// payloadSchemaRef: the field is omitempty by design and empty means
 	// "registry kind with no payload schema" in every consumer. Every
 	// other emitted kind must reference its own fixture-pack schema key.

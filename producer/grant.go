@@ -18,22 +18,19 @@ import (
 // live fenced generation as foreign and never write for it.
 var errMissingFencing = errors.New("claim fencing token is required")
 
-// errGrantDenied is the fail-closed stub denial. It stands in for the
-// core-issued grant check (#6709) at install, activation, and every
-// emission until grant issuance lands.
+// errGrantDenied is the fail-closed denial returned when no authorizer
+// permits an emission.
 var errGrantDenied = errors.New("grant denied: no live core-issued grant for this producer, kind, and scope")
 
 // Authorizer decides whether an emission may proceed for a claim. Process
 // mode (cmd/collector) relies on host grant admission and attaches the
 // root package's host-admitted authorizer; library use must attach an
-// authorizer (DenyAllAuthorizer until core-issued grants land per #6709).
-// A nil authorizer denies every emission. See PRODUCER_GRANT_DRAFT in the
-// in-tree PREP for the intended one-grant-per-kind issuance shape.
+// authorizer explicitly. A nil authorizer denies every emission.
 type Authorizer interface {
 	Authorize(claim collector.Claim) error
 }
 
-// DenyAllAuthorizer is the fail-closed grant stub: every emission is
+// DenyAllAuthorizer is the fail-closed authorizer: every emission is
 // denied at install, activation, and per-emission time. Registry read
 // failures deny rather than emitting under unknown authorization, and a
 // revoked grant fails the next emission terminal — both fall out of

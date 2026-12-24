@@ -221,14 +221,14 @@ func defaultAttempt(attempt string) string {
 	return strings.TrimSpace(attempt)
 }
 
-// newFact maps one normalized payload to the SDK Fact shape per SHIM_MAP
-// section 2: stable_key from the fixture stable key, source_ref bound to
+// newFact maps one normalized payload to the SDK Fact shape: stable_key
+// from the fixture stable key, source_ref bound to
 // the claim scope and committed generation, payload from the
 // factschema.EncodeCICD* contract payload, redactions from the URL/text
 // sanitizers.
 
-// newFact maps one normalized payload to the SDK Fact shape per SHIM_MAP
-// section 2: stable_key from the fixture stable key, source_ref bound to
+// newFact maps one normalized payload to the SDK Fact shape: stable_key
+// from the fixture stable key, source_ref bound to
 // the claim scope and committed generation, payload from the
 // factschema.EncodeCICD* contract payload, redactions from the URL/text
 // sanitizers.

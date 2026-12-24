@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// Environment keys for the claimed-runtime configuration. Names match the
-// in-tree command so operator runbooks transfer unchanged.
+// Environment keys for the claimed-runtime configuration.
 const (
 	EnvCollectorInstances  = "ESHU_COLLECTOR_INSTANCES_JSON"
 	EnvCollectorInstanceID = "ESHU_CICD_RUN_COLLECTOR_INSTANCE_ID"
@@ -39,14 +38,14 @@ type desiredInstance struct {
 
 // targetJSON is one configured CI/CD target. Provider selects which
 // runtime the target builds under: "github_actions" (the default when
-// omitted, backward compatible per #5427) or "gitlab_ci". Secrets travel
+// omitted) or "gitlab_ci". Secrets travel
 // by env reference, never inline. MaxArtifacts is GitHub-Actions-only and
 // silently ignored for gitlab_ci. AuthMode selects the credential shape:
 // "token_env" (the default when omitted), "host_minted", or "github_app"
 // (github_actions only). The github_app_*_env references resolve the App
 // ID, installation ID, and private key; they must be empty unless
 // auth_mode is "github_app", and token_env must be empty then.
-// host_token_file was retired with the fetch port (#9337): host_minted
+// host_token_file is retired: host_minted
 // credentials arrive per claim on the request config, and any configured
 // host_token_file fails closed at load. MaxDeployments bounds the GitHub
 // Deployments API window.

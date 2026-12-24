@@ -15,7 +15,7 @@ import (
 // Canned provider payloads reuse the in-tree client-test shapes
 // (ghactionsruntime/client_test.go: total_count wrappers, per-run
 // jobs/artifacts sub-resources) with full run/job/artifact/deployment
-// fields so normalization, caps, and the SHIM_MAP outcome signals prove
+// fields so normalization, caps, and the outcome signals prove
 // against the same wire the in-tree collector reads.
 
 const (

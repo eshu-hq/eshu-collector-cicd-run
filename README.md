@@ -1,7 +1,5 @@
 # eshu-collector-cicd-run
 
-Status: pre-release. Please don't rely on it in production yet.
-
 Your pipelines run all day, and it's easy to lose track of what actually happened. This collector reads recent GitHub Actions or GitLab CI runs (jobs, steps, artifacts, deployments) and hands Eshu a checked summary of what ran and how it ended. It only reads history. Starting, cancelling, or changing a run is never on the table.
 
 What you get:
@@ -23,7 +21,7 @@ Reach for it when Eshu needs current build and deploy activity for repositories 
 
 The host starts the program for one claim at a time.
 It sends one bounded `collector-sdk/v1alpha1` request on stdin and reads one result from stdout.
-Unusually, the activation itself comes from the process environment (`ESHU_COLLECTOR_INSTANCES_JSON`), not from the request.
+Target configuration and per-claim budgets arrive on the request when present; otherwise the activation comes from the process environment (`ESHU_COLLECTOR_INSTANCES_JSON`).
 Then the host validates the result and commits it, and the collector stores nothing itself.
 
 In other words, there's no long-running service to babysit here.
@@ -57,7 +55,7 @@ Start at the [documentation index](docs/README.md) if you'd like a map, or jump 
 ## Development
 
 Run `make ci` and you're running the same lint, test, and race checks that CI runs.
-The [contributing guide](docs/contributing/README.md) covers setup in a bit more detail,
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup in a bit more detail,
 including the tools you'll want installed first.
 
 ## Contributing, security, and license

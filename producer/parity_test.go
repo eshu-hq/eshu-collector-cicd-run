@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Package producer parity tests (#8854, extracted side): the exact census
-// agreement the #4047 cutover gate must reproduce — the checked-in fixture
-// pack drives the ported producer and asserts the emission-half contract
-// from SHIM_MAP: the nine emitted ci.* kinds at schema 1.0.0 (never the
+// Package producer parity tests: the checked-in fixture pack drives the
+// producer and asserts the emission contract — the nine emitted ci.*
+// kinds at schema 1.0.0 (never the
 // git-collector-owned ci.workflow_image_evidence), deterministic
 // generation-agnostic stable keys, fencing carried on claim and generation,
 // credential-from-env-only config, heartbeat-under-lease, the
-// ci-cd-run-claim- namespace, provider-scope routing, and the SHIM_MAP
-// outcome table (complete / partial+warning / unchanged / retryable /
+// ci-cd-run-claim- namespace, provider-scope routing, and the outcome
+// table (complete / partial+warning / unchanged / retryable /
 // terminal / cancelled-no-result) with hostile inputs failing closed.
 //
-// #6710 harness note: grant enforcement is a fail-closed stub here
-// (see producer/grant.go and PRODUCER_GRANT_DRAFT in the in-tree PREP).
-// Core owns admission, projection, persistence, claim mutation, fencing,
-// and the status read; this producer only emits through an explicitly
-// authorized test stand-in. Production wiring keeps the DenyAll
-// authorizer until core-issued grants land per #6709.
+// Grant enforcement: core owns admission, projection, persistence, claim
+// mutation, fencing, and the status read. These tests emit through an
+// explicitly authorized test stand-in; process mode instead relies on
+// host grant admission (see the root handler), while a nil or DenyAll
+// authorizer denies library emissions.
 package producer
 
 import (
@@ -344,9 +342,8 @@ func TestParityClaimIDNamespace(t *testing.T) {
 	}
 }
 
-// testAuthorizer is the test-only stand-in for a core-issued grant: this
-// repository ships a library only, so library use must attach an
-// authorizer (DenyAllAuthorizer until #6709 issuance lands).
+// testAuthorizer is the test-only stand-in for host grant admission:
+// library use must attach an authorizer explicitly.
 type testAuthorizer struct{}
 
 func testClaim(router Router, config Config, scopeID, generationID string) collector.Claim {

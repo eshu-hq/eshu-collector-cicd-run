@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// Auth-mode port proof (#8854, #9146 wiring from #9171): the satellite
-// carries the App-auth credential shapes and fail-closed mode validation.
-// Live minting and per-claim token resolution execute host-side (no live
-// fetch ships here); these tests pin the shapes that unblock that fetch.
+// Auth-mode proof: this collector carries the App-auth credential shapes
+// and fail-closed mode validation.
 
 func TestLoadConfigResolvesGitHubAppReferences(t *testing.T) {
 	t.Parallel()
@@ -119,7 +117,7 @@ func TestMapGitHubTargetRejectsMixedCredentialModes(t *testing.T) {
 	}
 }
 
-// host_token_file was retired with the fetch port (#9337): any configured
+// host_token_file is retired: any configured
 // value fails closed with removal guidance, in every mode, for both
 // providers.
 func TestMapTargetRejectsHostTokenFile(t *testing.T) {
