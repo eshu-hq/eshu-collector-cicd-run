@@ -6,6 +6,8 @@ package producer
 import (
 	"net/url"
 	"strings"
+
+	"github.com/eshu-hq/eshu-sdk/collector/urlredact"
 )
 
 // stripSensitiveURL drops URLs that carry credentials or query strings
@@ -14,12 +16,9 @@ import (
 // url.Parse surfaces User or RawQuery; non-hierarchical (opaque) values
 // are dropped when the authority spelling carries userinfo.
 //
-// OPEN GAP (P1): the opaque-userinfo predicate is not exported by the
-// SDK, so this port approximates the opaque case with a conservative
-// local check and relies on the SDK Validator as the fail-closed
-// backstop (ValidateResult rejects any source_ref URI carrying
-// credentials). If the SDK exports the predicate, adopt it and drop the
-// local check.
+// The opaque-userinfo predicate is the shared SDK urlredact.CarriesUserinfo,
+// so the opaque and authority-shaped credential rules cannot drift from the
+// host's.
 func stripSensitiveURL(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -32,30 +31,13 @@ func stripSensitiveURL(value string) string {
 	if parsed.User != nil || parsed.RawQuery != "" {
 		return ""
 	}
-	if parsed.Host == "" && carriesOpaqueUserinfo(value) {
+	if parsed.Host == "" && urlredact.CarriesUserinfo(value) {
 		// Not hierarchical, so User can be nil with the credential in plain
 		// sight: an opaque `svc:SECRET@host/x` keeps it in Opaque, which a
 		// naive check re-emits verbatim.
 		return ""
 	}
 	return value
-}
-
-// carriesOpaqueUserinfo approximates urlredact.CarriesUserinfo for the
-// opaque (non-hierarchical) URL shape: userinfo appears before the first
-// path separator inside the opaque part. Conservative by design: an
-// ambiguous value is dropped rather than persisted.
-func carriesOpaqueUserinfo(raw string) bool {
-	opaque := raw
-	if i := strings.Index(opaque, ":"); i >= 0 {
-		opaque = opaque[i+1:]
-	}
-	for _, cut := range []string{"/", "?", "#"} {
-		if i := strings.Index(opaque, cut); i >= 0 {
-			opaque = opaque[:i]
-		}
-	}
-	return strings.Contains(opaque, "@")
 }
 
 // redactSensitiveText replaces credential- or query-bearing URLs inside
@@ -88,7 +70,7 @@ func sanitizeDeploymentURL(raw string) string {
 	if err != nil {
 		return ""
 	}
-	if parsed.Host == "" && carriesOpaqueUserinfo(trimmed) {
+	if parsed.Host == "" && urlredact.CarriesUserinfo(trimmed) {
 		// Not hierarchical, so User can be nil with a credential in plain
 		// sight (`svc:SECRET@host/x` keeps it in Opaque, which String()
 		// round-trips verbatim). Only an authority-shaped credential drops.
