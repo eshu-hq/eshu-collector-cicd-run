@@ -3,7 +3,7 @@
 
 // Package collector is the standalone CI/CD run collector. It fetches a
 // bounded GitHub Actions or GitLab CI window and emits ci.* facts on the
-// published SDK pair in go.mod (collector v0.2.0, factschema v0.1.0).
+// published SDK pair in go.mod (collector v0.3.0, factschema v0.2.0).
 //
 // With no arguments (or --sdk-stdio) the cmd/collector binary serves one
 // claim: it reads one collector-sdk/v1alpha1 request from stdin and writes
