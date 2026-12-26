@@ -2,6 +2,8 @@
 
 Your pipelines run all day, and it's easy to lose track of what actually happened. This collector reads recent GitHub Actions or GitLab CI runs (jobs, steps, artifacts, deployments) and hands Eshu a checked summary of what ran and how it ended. It only reads history. Starting, cancelling, or changing a run is never on the table.
 
+In Eshu's context graph, this collector supplies the build-and-delivery evidence that links repositories and commits to CI/CD runs, produced artifacts, and deployments so downstream reducers can correlate end-to-end supply-chain lineage.
+
 What you get:
 
 - Recent workflow runs with their jobs and steps, from GitHub Actions or GitLab CI
@@ -30,6 +32,18 @@ comes back with checked facts or with a plain explanation of why not.
 If that loop is new to you, the concepts page in the table below
 walks through one claim from start to finish.
 
+## Required permissions and least-privilege token scopes
+
+This collector is read-only. Every provider call is an HTTP `GET` request, except `POST /app/installations/{installation_id}/access_tokens` when `auth_mode: github_app` exchanges an App JWT for a short-lived installation token. Give each credential only the minimum read scopes below:
+
+| Provider | Auth mode | Minimum permissions (read-only where the provider offers them) | Provider API endpoints read |
+| --- | --- | --- | --- |
+| GitHub Actions (`github_actions`) | Fine-grained PAT (`token_env`) or GitHub App (`host_minted`, `github_app`) | `actions:read` (required), `metadata:read` (required; also covers org discovery via `organization` or `owner/*`), `deployments:read` (optional) | `/repos/{owner}/{repo}/actions/runs`, `.../jobs`, `.../artifacts`; `/orgs/{org}/repos`; `/repos/{owner}/{repo}/deployments`, `.../statuses` |
+| GitHub Actions (`github_actions`) | Classic PAT (`token_env`, not recommended over fine-grained tokens or Apps) | `repo` (private repositories — grants full read+write control; use only when fine-grained tokens or Apps are unavailable) or `public_repo` (public repositories) | Same endpoints as above |
+| GitLab CI (`gitlab_ci`) | Personal, project, or group access token (`token_env`, sent as `PRIVATE-TOKEN`) | `read_api` (no write `api` scope required) | `/projects/{id}/pipelines`, `.../pipelines/{pipeline_id}`, `.../jobs` |
+
+If a GitHub credential omits `deployments:read`, the collector does not fail the claim: it still commits workflow run, job, step, and artifact facts and emits a `deployment_permission_denied` warning. Credential configuration lives in [Configuration reference](docs/reference/configuration.md#credentials). On the Eshu host side, publishing the nine `ci.*` fact kinds also requires Eshu core producer grants (see [grant.example.json](grant.example.json)).
+
 ## Documentation
 
 Start at the [documentation index](docs/README.md) if you'd like a map, or jump straight to what you need:
@@ -47,10 +61,10 @@ Start at the [documentation index](docs/README.md) if you'd like a map, or jump 
 
 ## Related projects
 
+- [Eshu documentation](https://github.com/eshu-hq/eshu/blob/main/docs/public/index.md) — central documentation for Eshu, including [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md), [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md), and the [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
 - [Eshu core](https://github.com/eshu-hq/eshu) runs this collector and owns the final say on what's stored.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk) holds the shared collector and fact-schema modules.
 - [eshu-deploy](https://github.com/eshu-hq/eshu-deploy) has deployment examples you can copy from.
-- [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md), [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md), and the 31-repo [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
 
 ## Development
 
