@@ -69,6 +69,27 @@ Start at the [documentation index](docs/README.md) if you'd like a map, or jump 
 ## Development
 
 Run `make ci` and you're running the same lint, test, and race checks that CI runs.
+To exercise one claim locally from a file, pass a `collector-sdk/v1alpha1` request JSON on stdin:
+
+```bash
+cat <<'EOF' > request.json
+{
+  "protocol_version": "collector-sdk/v1alpha1",
+  "claim": {
+    "generation_id": "gen-example",
+    "collector_kind": "ci_cd_run",
+    "scope_id": "github_actions:octocat/hello-world"
+  },
+  "config": {
+    "provider": "github_actions",
+    "repository": "octocat/hello-world",
+    "token_env": "GITHUB_TOKEN"
+  }
+}
+EOF
+go run ./cmd/collector < request.json > result.json
+```
+
 [CONTRIBUTING.md](CONTRIBUTING.md) covers setup in a bit more detail,
 including the tools you'll want installed first.
 
