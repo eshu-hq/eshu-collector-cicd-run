@@ -41,3 +41,17 @@ flowchart LR
 ```
 
 In words: the published image holds a single static binary and nothing else. Running it with `seed` copies that binary into the component folder as `collector` (mode 0755) and writes `manifest.yaml` beside it, stamping in the exact image reference when you pass one. After that, the Eshu host runs the seeded binary claim by claim, as shown in the lifecycle above.
+
+## Auth and permissions
+
+How read-only credentials reach GitHub Actions and GitLab CI without entering facts or logs.
+
+```mermaid
+flowchart LR
+  CRED["token_env / host_minted / github_app"] --> C["This collector (GET only)"]
+  C -->|"runs, jobs, artifacts, deployments"| API["GitHub Actions / GitLab CI"]
+  API -->|"history JSON"| C
+  C -->|"ci.* facts (no secrets)"| H["Eshu host (producer grants)"]
+```
+
+In words: credentials arrive via `token_env`, a per-claim `host_minted` GitHub App token, or App JWT exchange (`github_app`). All history calls are HTTP `GET` only (GitHub fine-grained `actions:read` + `metadata:read`, optional `deployments:read`; GitLab `read_api`). Tokens and credentials never enter facts, logs, or errors. The host admits the 9 emitted `ci.*` fact kinds only with matching core producer grants (`grant.example.json`).
