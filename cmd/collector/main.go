@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 
 	collector "github.com/eshu-hq/eshu-collector-cicd-run"
@@ -60,6 +61,18 @@ func runClaim(
 	stderr io.Writer,
 	getenv func(string) string,
 ) error {
+	return runClaimWithClient(ctx, args, stdin, stdout, stderr, getenv, nil)
+}
+
+func runClaimWithClient(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout io.Writer,
+	stderr io.Writer,
+	getenv func(string) string,
+	httpClient *http.Client,
+) error {
 	flags := flag.NewFlagSet("collector", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	// --sdk-stdio is the documented process-adapter argument. Serving one
@@ -71,7 +84,7 @@ func runClaim(
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	handler := collector.Handler{Getenv: getenv, Log: stderr}
+	handler := collector.Handler{Getenv: getenv, Log: stderr, HTTPClient: httpClient}
 	return command.Run(ctx, stdin, stdout, handler.Handle, command.Options{
 		SupportedProtocols: []string{sdk.ProtocolVersionV1Alpha1},
 		MaxRequestBytes:    maxRequestBytes,

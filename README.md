@@ -108,6 +108,7 @@ cat <<'EOF' > request.json
   },
   "config": {
     "provider": "github_actions",
+    "api_base_url": "https://api.github.com",
     "repository": "octocat/hello-world",
     "allowed_repositories": ["octocat/hello-world"],
     "token_env": "GITHUB_TOKEN"
