@@ -55,6 +55,7 @@ Start at the [documentation index](docs/README.md) if you'd like a map, or jump 
 | [Guides](docs/guides/README.md) | Seeding, operating, and troubleshooting, plus how releases work |
 | [Configuration reference](docs/reference/configuration.md) | Every config key, credentials, and the size limits |
 | [Fact kinds reference](docs/reference/facts.md) | Every fact kind it can return, mirroring the manifest |
+| [Telemetry reference](docs/reference/telemetry.md) | The metrics, spans, logs, and trace propagation each claim emits |
 | [Architecture](docs/architecture/README.md) | Where it sits inside Eshu, what it's made of, and the versions it pins |
 | [Diagrams](docs/diagrams/README.md) | System context, claim lifecycle, and deployment, each with a text version |
 | [Examples](examples/README.md) | The real sample files in this repo and what each one is for |

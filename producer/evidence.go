@@ -212,4 +212,8 @@ type Evidence struct {
 	RetryableReason string
 	// TerminalReason marks terminal failure: terminal-fail the claim.
 	TerminalReason string
+	// SourceLatencyMS carries the measured provider fetch latency in
+	// milliseconds for this evidence, stamped onto emitted statuses.
+	// Negative values clamp to zero at emission.
+	SourceLatencyMS int
 }

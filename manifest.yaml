@@ -69,6 +69,7 @@ spec:
       sourceConfidence:
         - reported
   telemetry:
-    # Declared only: the collector emits no metric under this prefix. The
-    # eshu_dp_ci_cd_run_* signals stay host-side; see producer/telemetry.go.
-    metricsPrefix: eshu_dp_cicd_run_collector_
+    # Live: the collector records the eshu_dp_ci_cd_run_* signals per
+    # claim and relays them as Result.Telemetry; see
+    # docs/reference/telemetry.md and producer/telemetry.go.
+    metricsPrefix: eshu_dp_ci_cd_run_

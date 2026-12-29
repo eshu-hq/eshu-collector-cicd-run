@@ -30,7 +30,7 @@ The main signal is the claim result and its failure class. A claim this collecto
 | `invalid_config.provider_not_found` | Provider answered 404: repository, run, or pipeline missing |
 | `invalid_config.provider_rejected` | Any other fixed provider refusal |
 
-The collector writes one bounded diagnostic line per failed claim to standard error. The host keeps only the byte count, so that line helps only in local runs and tests. This repository emits no metrics. The manifest declares the prefix `eshu_dp_cicd_run_collector_`, but nothing is emitted under it, and the `eshu_dp_ci_cd_run_*` signal names preserved in `producer/telemetry.go` stay host-side.
+The collector writes one bounded canonical JSON diagnostic per failed claim to standard error. The host keeps only the byte count, so that line helps only in local runs and tests. Metrics are live per claim: the `eshu_dp_ci_cd_run_*` signals named in `producer/telemetry.go` record in-process under the manifest prefix `eshu_dp_ci_cd_run_` and relay to the host as `Result.Telemetry`, alongside the `ci_cd_run.observe` and `ci_cd_run.fetch` spans. See the [telemetry reference](../reference/telemetry.md).
 
 ## Troubleshoot a failing feed
 

@@ -94,12 +94,15 @@ func resolveAppCredentialRef(getenv func(string) string, field, envName string) 
 
 // ClassifyProviderStatusCode maps one provider HTTP status to the
 // MetricProviderRequests status_class for the target's auth mode. It
-// is a stdlib-only pure function the host fetch loop calls: direct-App
-// 401/403/404 reads are auth_error, host-denied 401 refusals are
-// auth_denied, rate limiting stays rate_limited, and every other status
-// — including static-token failures — keeps the generic error class.
-// Emission of the signal stays host-side; this only locks the mapping.
+// is a stdlib-only pure function the instrumented fetch transport
+// calls: 2xx reads are success, direct-App 401/403/404 reads are
+// auth_error, host-denied 401 refusals are auth_denied, rate limiting
+// stays rate_limited, and every other status — including static-token
+// failures — keeps the generic error class.
 func ClassifyProviderStatusCode(statusCode int, authMode string) string {
+	if statusCode >= 200 && statusCode < 300 {
+		return StatusClassSuccess
+	}
 	if statusCode == 429 {
 		return StatusClassRateLimited
 	}

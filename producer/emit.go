@@ -16,6 +16,21 @@ import (
 // the caller must stop without committing anything.
 var errCancelled = errors.New("claim cancelled: no result")
 
+// clampLatencyMS coerces a measured source latency onto the
+// non-negative milliseconds the SDK Status contract carries.
+func clampLatencyMS(ms int) int {
+	if ms < 0 {
+		return 0
+	}
+	return ms
+}
+
+// LatencyMS renders a fetch duration as non-negative whole
+// milliseconds for Status.SourceLatencyMS stamping.
+func LatencyMS(d time.Duration) int {
+	return clampLatencyMS(int(d / time.Millisecond))
+}
+
 // IsCancelled reports whether err is the producer's no-result
 // cancellation. It matches the sentinel via errors.Is, never message
 // text, so operator-chosen strings (instance IDs, provider names)
@@ -44,6 +59,7 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 		return collector.Result{}, errCancelled
 	}
 	now := time.Now().UTC()
+	latencyMS := clampLatencyMS(evidence.SourceLatencyMS)
 	generation := collector.Generation{ID: claim.GenerationID, ObservedAt: now}
 	if strings.TrimSpace(evidence.TerminalReason) != "" {
 		return collector.Result{
@@ -52,8 +68,9 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 			Claim:           claim,
 			Generation:      generation,
 			Statuses: []collector.Status{{
-				Class:        collector.StatusFailure,
-				FailureClass: "terminal_error",
+				Class:           collector.StatusFailure,
+				FailureClass:    "terminal_error",
+				SourceLatencyMS: latencyMS,
 			}},
 		}, nil
 	}
@@ -67,6 +84,7 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 				Class:             collector.StatusFailure,
 				FailureClass:      "transient_transport",
 				RetryAfterSeconds: 30,
+				SourceLatencyMS:   latencyMS,
 			}},
 		}, nil
 	}
@@ -105,10 +123,11 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 			Generation:      generation,
 			Facts:           facts,
 			Statuses: []collector.Status{{
-				Class:        collector.StatusWarning,
-				Partial:      true,
-				WarningCount: warningCount,
-				FactCount:    len(facts),
+				Class:           collector.StatusWarning,
+				Partial:         true,
+				WarningCount:    warningCount,
+				FactCount:       len(facts),
+				SourceLatencyMS: latencyMS,
 			}},
 		}, nil
 	}
@@ -119,8 +138,9 @@ func BuildResult(claim collector.Claim, config Config, evidence Evidence, auth A
 		Generation:      generation,
 		Facts:           facts,
 		Statuses: []collector.Status{{
-			Class:     collector.StatusComplete,
-			FactCount: len(facts),
+			Class:           collector.StatusComplete,
+			FactCount:       len(facts),
+			SourceLatencyMS: latencyMS,
 		}},
 	}, nil
 }

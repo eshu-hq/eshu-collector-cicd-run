@@ -39,7 +39,7 @@ func TestFetchWindowGitLabUsesGitLabClient(t *testing.T) {
 	}
 	claim := handlerClaim()
 	claim.Scope.ID = target.ScopeID
-	window, err := handler.fetchWindow(context.Background(), claim, target, "fetch-token", 0)
+	window, _, err := handler.fetchWindow(context.Background(), claim, target, "fetch-token", 0, nil)
 	if err != nil {
 		t.Fatalf("fetchWindow(gitlab) error = %v, want nil", err)
 	}
@@ -57,5 +57,5 @@ func TestLogFailureNilLogIsSilent(t *testing.T) {
 	t.Parallel()
 
 	var handler Handler
-	handler.logFailure(handlerClaim(), errors.New("boom"))
+	handler.logFailure(context.Background(), handlerClaim(), errors.New("boom"))
 }

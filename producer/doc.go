@@ -21,6 +21,7 @@
 //   - Durable watermark state and cross-cycle gap detection. This package
 //     keeps no watermark.
 //
-// Telemetry names are locked in telemetry.go; emission of those signals
-// stays host-side.
+// Telemetry names are locked in telemetry.go; the binary records them
+// live per claim through instruments.go and relays the deltas to the
+// host as Result.Telemetry.
 package producer
