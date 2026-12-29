@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -16,6 +17,11 @@ import (
 
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // hostAdmittedAuthorizer authorizes every claim the host launches this
@@ -51,6 +57,20 @@ type Handler struct {
 	// bounded default clients). It exists as the fake-server test seam;
 	// production leaves it nil.
 	HTTPClient *http.Client
+	// Meter backs the live eshu_dp_ci_cd_run_* instruments for one
+	// claim; nil disables metric recording. The binary wires the
+	// BootstrapCollector runtime meter so recordings relay to the host
+	// as Result.Telemetry.
+	Meter metric.Meter
+	// Tracer backs the ci_cd_run.observe and ci_cd_run.fetch spans;
+	// nil uses a no-op tracer. The binary wires the BootstrapCollector
+	// runtime tracer so spans join the host trace.
+	Tracer trace.Tracer
+	// Logger receives the bounded per-failure diagnostic as a
+	// canonical structured record; nil falls back to the Log JSON
+	// line. The binary wires the BootstrapCollector runtime logger,
+	// which writes to stderr so stdout stays pure result JSON.
+	Logger *slog.Logger
 	// MaxRecordsPerClaim caps the number of facts emitted per claim when
 	// request.Config does not set one (0 means unlimited).
 	MaxRecordsPerClaim int
@@ -76,52 +96,57 @@ type Handler struct {
 // writes no result. Errors and log lines never quote input, config
 // values, or credentials.
 func (h Handler) Handle(ctx context.Context, request sdk.Request) (sdk.Result, error) {
+	ctx, span := h.tracer().Start(ctx, producer.SpanObserve)
+	defer span.End()
+	instruments := producer.NewInstruments(h.Meter)
 	claim := request.Claim
 	budgets, err := h.resolveBudgets(request.Config)
 	if err != nil {
-		h.logFailure(claim, err)
-		return terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation)), nil
+		return h.recordFailure(ctx, span, claim,
+			terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation))), nil
 	}
 	config, err := h.loadConfig(claim, request.Config)
 	if err != nil {
-		h.logFailure(claim, err)
-		return terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation)), nil
+		return h.recordFailure(ctx, span, claim,
+			terminalResult(claim, producer.InvalidConfigClass(producer.ReasonActivation))), nil
 	}
 	target, err := producer.ResolveClaimTarget(claim, config)
 	if err != nil {
-		h.logFailure(claim, err)
-		return terminalResult(claim, bindFailureClass(err)), nil
+		return h.recordFailure(ctx, span, claim, terminalResult(claim, bindFailureClass(err))), nil
 	}
 	token, err := h.claimToken(ctx, target, request.Config)
 	if err != nil {
 		// A throttled mint releases retryable like any other
 		// transient; a denied mint fails with its distinct terminal.
-		h.logFailure(claim, err)
-		return resultForFetchError(claim, err), nil
+		return h.recordFailure(ctx, span, claim, resultForFetchError(claim, err)), nil
 	}
-	window, err := h.fetchWindow(ctx, claim, target, token, budgets.DeadlineMargin)
+	window, latencyMS, err := h.fetchWindow(ctx, claim, target, token, budgets.DeadlineMargin, instruments)
 	if err != nil {
-		h.logFailure(claim, err)
-		return resultForFetchError(claim, err), nil
+		return h.recordFailure(ctx, span, claim,
+			stampSourceLatency(resultForFetchError(claim, err), latencyMS)), nil
 	}
+	window.SourceLatencyMS = latencyMS
 	result, err := producer.BuildWindowResult(claim, config, window, hostAdmittedAuthorizer{})
 	if err != nil {
-		h.logFailure(claim, err)
-		return terminalResult(claim, bindFailureClass(err)), nil
+		return h.recordFailure(ctx, span, claim,
+			stampSourceLatency(terminalResult(claim, bindFailureClass(err)), latencyMS)), nil
 	}
 	result, err = producer.EnforceResultBudgets(result, config.InstanceID, target.Provider, budgets)
 	if err != nil {
-		h.logFailure(claim, err)
 		if errors.Is(err, producer.ErrResultBudgetExceeded) {
-			return terminalResult(claim, producer.FailureClassResultBudgetExceeded), nil
+			return h.recordFailure(ctx, span, claim,
+				stampSourceLatency(terminalResult(claim, producer.FailureClassResultBudgetExceeded), latencyMS)), nil
 		}
+		h.recordFailure(ctx, span, claim, sdk.Result{})
 		return sdk.Result{}, err
 	}
+	instruments.RecordResult(ctx, target.Provider, window, result)
 	if _, err := sdk.NewValidator(Contract()).ValidateResult(result); err != nil {
 		// The producer built a result the pinned SDK rejects: that is a
 		// satellite bug, not a claim decision. Fail the command so
 		// nothing commits; the detail stays in the error, never in a
 		// result the host could persist.
+		h.recordFailure(ctx, span, claim, sdk.Result{})
 		return sdk.Result{}, errors.New("validate emission result")
 	}
 	return result, nil
@@ -193,7 +218,14 @@ func (h Handler) claimToken(ctx context.Context, target producer.ResolvedTarget,
 // overrun release reads as transient, never as committed truth. When no
 // more than the margin remains, the fetch gets the claim deadline itself,
 // so reserving the margin never expires a live claim before it starts.
-func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target producer.ResolvedTarget, token string, margin time.Duration) (producer.Window, error) {
+// It measures the actual fetch latency (returned as non-negative whole
+// milliseconds for Status.SourceLatencyMS), records the fetch-duration
+// histogram, counts completed provider responses, and wraps the fetch
+// in the ci_cd_run.fetch span.
+func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target producer.ResolvedTarget, token string, margin time.Duration, instruments *producer.Instruments) (producer.Window, int, error) {
+	ctx, span := h.tracer().Start(ctx, producer.SpanFetch,
+		trace.WithAttributes(attribute.String(producer.LabelProvider, producer.ProviderLabel(target.Provider))))
+	defer span.End()
 	fetchCtx := ctx
 	if !claim.Deadline.IsZero() {
 		fetchDeadline := claim.Deadline
@@ -204,14 +236,50 @@ func (h Handler) fetchWindow(ctx context.Context, claim sdk.Claim, target produc
 		fetchCtx, cancel = context.WithDeadline(ctx, fetchDeadline)
 		defer cancel()
 	}
+	client := h.HTTPClient
+	if instruments != nil {
+		client = producer.InstrumentedClient(client, func(statusCode int) {
+			instruments.RecordProviderRequest(fetchCtx, target.Provider, statusCode, target.AuthMode)
+		})
+	}
+	started := time.Now()
+	var window producer.Window
+	var err error
 	switch target.Provider {
 	case producer.ProviderGitHubActions:
-		return (producer.GitHubClient{HTTPClient: h.HTTPClient}).FetchWindow(fetchCtx, target, token)
+		window, err = (producer.GitHubClient{HTTPClient: client}).FetchWindow(fetchCtx, target, token)
 	case producer.ProviderGitLabCI:
-		return (producer.GitLabClient{HTTPClient: h.HTTPClient}).FetchWindow(fetchCtx, target, token)
+		window, err = (producer.GitLabClient{HTTPClient: client}).FetchWindow(fetchCtx, target, token)
 	default:
-		return producer.Window{}, &producer.TerminalError{Reason: producer.ReasonActivation, Cause: fmt.Errorf("unsupported provider %q", target.Provider)}
+		err = &producer.TerminalError{Reason: producer.ReasonActivation, Cause: fmt.Errorf("unsupported provider %q", target.Provider)}
 	}
+	elapsed := time.Since(started)
+	instruments.RecordFetchDuration(ctx, target.Provider, elapsed.Seconds())
+	if err != nil {
+		span.SetStatus(codes.Error, boundedFailureClass(err))
+	}
+	return window, producer.LatencyMS(elapsed), err
+}
+
+// tracer returns the wired tracer, or a no-op tracer when the binary
+// did not bootstrap one (library and test callers).
+func (h Handler) tracer() trace.Tracer {
+	if h.Tracer != nil {
+		return h.Tracer
+	}
+	return noop.NewTracerProvider().Tracer("")
+}
+
+// stampSourceLatency stamps the measured fetch latency onto every
+// status of a result composed outside the producer builders (the
+// handler's own terminal and retryable shapes).
+func stampSourceLatency(result sdk.Result, latencyMS int) sdk.Result {
+	for i := range result.Statuses {
+		if latencyMS > result.Statuses[i].SourceLatencyMS {
+			result.Statuses[i].SourceLatencyMS = latencyMS
+		}
+	}
+	return result
 }
 
 // terminalResultFor maps a credential-resolution failure onto its
@@ -297,19 +365,74 @@ func terminalResult(claim sdk.Claim, failureClass string) sdk.Result {
 	}
 }
 
-// logFailure writes one bounded diagnostic line naming the claim and the
-// failure. The error texts this handler logs name config keys, claim
-// identity, and failure classes only — never credential or evidence
-// values.
-func (h Handler) logFailure(claim sdk.Claim, err error) {
+// handlerErrorClass is the bounded failure class for handler-error
+// returns that carry no result (a satellite bug, never a claim
+// decision). It is closed-set text, never derived from error strings.
+const handlerErrorClass = "handler_error"
+
+// failureClassOf returns the bounded failure class a composed result
+// already carries, or handlerErrorClass when no result exists.
+func failureClassOf(result sdk.Result) string {
+	for _, status := range result.Statuses {
+		if status.FailureClass != "" {
+			return status.FailureClass
+		}
+	}
+	return handlerErrorClass
+}
+
+// boundedFailureClass maps an error onto a closed-set failure class
+// without ever quoting its text: classified terminals keep their
+// invalid_config reason, transients are transient_transport, and
+// anything else is the generic handler error.
+func boundedFailureClass(err error) string {
+	var retryable *producer.RetryableError
+	if errors.As(err, &retryable) {
+		return "transient_transport"
+	}
+	var limited producer.RateLimitError
+	if errors.As(err, &limited) {
+		return "transient_transport"
+	}
+	var terminal *producer.TerminalError
+	if errors.As(err, &terminal) {
+		return terminal.FailureClass()
+	}
+	return handlerErrorClass
+}
+
+// recordFailure marks the observe span failed with the result's
+// bounded failure class, writes the bounded diagnostic, and returns
+// the result unchanged.
+func (h Handler) recordFailure(ctx context.Context, span trace.Span, claim sdk.Claim, result sdk.Result) sdk.Result {
+	failureClass := failureClassOf(result)
+	span.SetStatus(codes.Error, failureClass)
+	h.logFailure(ctx, claim, result.State, failureClass)
+	return result
+}
+
+// logFailure writes one bounded diagnostic naming only the claim work
+// item, the bounded failure class, and the result state. With a
+// Logger wired it is a canonical structured record (trace-correlated,
+// stderr in the binary); otherwise it is the legacy JSON line on Log.
+// Raw error text, scope IDs, instance IDs, repository names, target
+// URLs, and credential values never appear: error chains in this
+// handler wrap transport errors that quote provider URLs.
+func (h Handler) logFailure(ctx context.Context, claim sdk.Claim, resultState sdk.ResultState, failureClass string) {
+	if h.Logger != nil {
+		h.Logger.WarnContext(ctx, "collector claim failed",
+			slog.String("claim", claim.WorkItemID),
+			slog.String("failure_class", failureClass),
+			slog.String("result", string(resultState)))
+		return
+	}
 	if h.Log == nil {
 		return
 	}
 	line, marshalErr := json.Marshal(map[string]string{
-		"claim":  claim.WorkItemID,
-		"scope":  claim.Scope.ID,
-		"error":  err.Error(),
-		"result": string(sdk.ResultTerminal),
+		"claim":         claim.WorkItemID,
+		"failure_class": failureClass,
+		"result":        string(resultState),
 	})
 	if marshalErr != nil {
 		return

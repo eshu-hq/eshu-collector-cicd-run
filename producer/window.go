@@ -33,6 +33,10 @@ type Window struct {
 	// RateLimited marks provider throttling observed mid-window with a
 	// partial prefix already committed.
 	RateLimited bool
+	// SourceLatencyMS carries the measured provider fetch latency in
+	// milliseconds for the whole window, stamped onto emitted statuses.
+	// Negative values clamp to zero at emission.
+	SourceLatencyMS int
 }
 
 // BuildWindowResult maps one authorized claim plus its fetched window to
@@ -72,6 +76,7 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 		live = append(live, evidence)
 	}
 	now := time.Now().UTC()
+	latencyMS := clampLatencyMS(window.SourceLatencyMS)
 	generation := collector.Generation{ID: claim.GenerationID, ObservedAt: now}
 	for _, evidence := range live {
 		if strings.TrimSpace(evidence.TerminalReason) != "" {
@@ -81,8 +86,9 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 				Claim:           claim,
 				Generation:      generation,
 				Statuses: []collector.Status{{
-					Class:        collector.StatusFailure,
-					FailureClass: "terminal_error",
+					Class:           collector.StatusFailure,
+					FailureClass:    "terminal_error",
+					SourceLatencyMS: latencyMS,
 				}},
 			}, nil
 		}
@@ -98,6 +104,7 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 					Class:             collector.StatusFailure,
 					FailureClass:      "transient_transport",
 					RetryAfterSeconds: 30,
+					SourceLatencyMS:   latencyMS,
 				}},
 			}, nil
 		}
@@ -162,10 +169,11 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 			Generation:      generation,
 			Facts:           facts,
 			Statuses: []collector.Status{{
-				Class:        collector.StatusWarning,
-				Partial:      true,
-				WarningCount: countKind(facts, KindWarning),
-				FactCount:    len(facts),
+				Class:           collector.StatusWarning,
+				Partial:         true,
+				WarningCount:    countKind(facts, KindWarning),
+				FactCount:       len(facts),
+				SourceLatencyMS: latencyMS,
 			}},
 		}, nil
 	}
@@ -176,8 +184,9 @@ func BuildWindowResult(claim collector.Claim, config Config, window Window, auth
 		Generation:      generation,
 		Facts:           facts,
 		Statuses: []collector.Status{{
-			Class:     collector.StatusComplete,
-			FactCount: len(facts),
+			Class:           collector.StatusComplete,
+			FactCount:       len(facts),
+			SourceLatencyMS: latencyMS,
 		}},
 	}, nil
 }

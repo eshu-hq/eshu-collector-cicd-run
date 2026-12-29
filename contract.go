@@ -20,10 +20,10 @@ const (
 	// collector kind.
 	SourceSystem = producer.CollectorKind
 	// MetricsPrefix is the component-owned metric prefix the manifest
-	// declares. Nothing in this repository emits a metric under it yet;
-	// emission of the eshu_dp_ci_cd_run_* signals stays host-side (see
-	// producer/telemetry.go).
-	MetricsPrefix = "eshu_dp_cicd_run_collector_"
+	// declares. The eshu_dp_ci_cd_run_* signals record live per claim
+	// and relay to the host as Result.Telemetry (see
+	// producer/telemetry.go and docs/reference/telemetry.md).
+	MetricsPrefix = "eshu_dp_ci_cd_run_"
 )
 
 // FactKinds returns every fact kind this collector may emit, in the order

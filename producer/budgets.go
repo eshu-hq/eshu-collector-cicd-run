@@ -251,11 +251,16 @@ func EnforceResultBudgets(result collector.Result, instanceID string, provider P
 		result.Facts = truncated
 		result.State = collector.ResultPartial
 		result.Generation.FreshnessHint = FreshnessHint(result.Facts)
+		latencyMS := 0
+		if len(result.Statuses) > 0 {
+			latencyMS = clampLatencyMS(result.Statuses[0].SourceLatencyMS)
+		}
 		result.Statuses = []collector.Status{{
-			Class:        collector.StatusWarning,
-			Partial:      true,
-			WarningCount: countKind(result.Facts, KindWarning),
-			FactCount:    len(result.Facts),
+			Class:           collector.StatusWarning,
+			Partial:         true,
+			WarningCount:    countKind(result.Facts, KindWarning),
+			FactCount:       len(result.Facts),
+			SourceLatencyMS: latencyMS,
 		}}
 	}
 	if budgets.MaxResultBytes > 0 {
