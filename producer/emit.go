@@ -6,6 +6,7 @@ package producer
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -26,9 +27,14 @@ func clampLatencyMS(ms int) int {
 }
 
 // LatencyMS renders a fetch duration as non-negative whole
-// milliseconds for Status.SourceLatencyMS stamping.
+// milliseconds for Status.SourceLatencyMS stamping, clamped to
+// math.MaxInt so the conversion cannot overflow on narrow ints.
 func LatencyMS(d time.Duration) int {
-	return clampLatencyMS(int(d / time.Millisecond))
+	ms := d / time.Millisecond
+	if ms > time.Duration(math.MaxInt) {
+		return math.MaxInt
+	}
+	return clampLatencyMS(int(ms))
 }
 
 // IsCancelled reports whether err is the producer's no-result

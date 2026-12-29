@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	sdkotel "github.com/eshu-hq/eshu-sdk/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
@@ -220,11 +222,128 @@ func TestRunClaimFailureLogsCanonicalStderr(t *testing.T) {
 	}
 }
 
+// shutdownCtxProcessor records whether Shutdown received a live ctx.
+type shutdownCtxProcessor struct {
+	mu            sync.Mutex
+	ended         []sdktrace.ReadOnlySpan
+	shutdownCalls int
+	shutdownErr   error
+}
+
+func (p *shutdownCtxProcessor) OnStart(context.Context, sdktrace.ReadWriteSpan) {}
+func (p *shutdownCtxProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ended = append(p.ended, s)
+}
+
+func (p *shutdownCtxProcessor) Shutdown(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.shutdownCalls++
+	p.shutdownErr = ctx.Err()
+	return nil
+}
+func (p *shutdownCtxProcessor) ForceFlush(context.Context) error { return nil }
+func (p *shutdownCtxProcessor) snapshot() (int, int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.ended), p.shutdownCalls, p.shutdownErr
+}
+
+// TestClaimHandlerDropsTelemetryOverResultBudget proves the byte cap
+// is enforced after telemetry is attached: facts survive, telemetry
+// drops, and a bounded warning lands on stderr.
+func TestClaimHandlerDropsTelemetryOverResultBudget(t *testing.T) {
+	server := stdioServer(t)
+	t.Cleanup(server.Close)
+
+	var probeStderr bytes.Buffer
+	probe, err := claimHandler(&probeStderr, stdioEnv(server.URL), nil)(
+		context.Background(), telemetryRequest(""))
+	if err != nil || probe.Telemetry == nil {
+		t.Fatalf("probe = (%v, telemetry=%v), want complete with telemetry", err, probe.Telemetry != nil)
+	}
+	rawWith, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Telemetry = nil
+	rawWithout, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capBytes := int64(len(rawWithout) + 1 + 16)
+	if int64(len(rawWith)+1) <= capBytes {
+		t.Fatalf("probe sizes with=%d without=%d cannot exercise the cap", len(rawWith), len(rawWithout))
+	}
+	req := telemetryRequest("")
+	req.Config["max_result_bytes"] = capBytes
+	var stderr bytes.Buffer
+	result, err := claimHandler(&stderr, stdioEnv(server.URL), nil)(context.Background(), req)
+	if err != nil {
+		t.Fatalf("claimHandler() error = %v, want nil", err)
+	}
+	if result.State != sdk.ResultComplete || len(result.Facts) == 0 {
+		t.Fatalf("State = %q facts=%d, want facts surviving (stderr: %s)", result.State, len(result.Facts), stderr.String())
+	}
+	if result.Telemetry != nil {
+		t.Errorf("Telemetry = %+v, want nil over the result budget", result.Telemetry)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(raw)+1) > capBytes {
+		t.Errorf("result bytes = %d, want within cap %d", len(raw)+1, capBytes)
+	}
+	if !strings.Contains(stderr.String(), "telemetry") || !strings.Contains(stderr.String(), "WARN") {
+		t.Errorf("stderr = %q, want a bounded WARN about dropped telemetry", stderr.String())
+	}
+	for _, canary := range []string{"stdio-minted-token", "example-org/example-repo"} {
+		if strings.Contains(stderr.String(), canary) {
+			t.Errorf("stderr carries canary %q", canary)
+		}
+	}
+}
+
+// TestClaimHandlerCanceledContextStillCollectsAndShutsDown proves a
+// canceled parent ctx cannot starve metric collection or span flush.
+func TestClaimHandlerCanceledContextStillCollectsAndShutsDown(t *testing.T) {
+	server := stdioServer(t)
+	t.Cleanup(server.Close)
+
+	processor := &shutdownCtxProcessor{}
+	previous := telemetryHook
+	telemetryHook = func(runtime *sdkotel.CollectorRuntime) {
+		runtime.TracerProvider.RegisterSpanProcessor(processor)
+	}
+	t.Cleanup(func() { telemetryHook = previous })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stderr bytes.Buffer
+	result, err := claimHandler(&stderr, stdioEnv(server.URL), nil)(ctx, telemetryRequest(testTraceparent))
+	if err != nil {
+		t.Fatalf("claimHandler() error = %v, want nil", err)
+	}
+	if result.Telemetry == nil {
+		t.Fatalf("Telemetry = nil under canceled ctx, want collected deltas (state %q, stderr: %s)", result.State, stderr.String())
+	}
+	ended, shutdownCalls, shutdownErr := processor.snapshot()
+	if shutdownCalls != 1 || shutdownErr != nil {
+		t.Errorf("processor Shutdown calls=%d ctx.Err()=%v, want one live shutdown", shutdownCalls, shutdownErr)
+	}
+	if ended == 0 {
+		t.Error("processor saw no ended spans under canceled ctx")
+	}
+}
+
 // TestClaimHandlerBootstrapFailureDegrades proves a telemetry config
 // fault degrades to the plain handler: the claim still serves, with
 // no Result.Telemetry and a bounded stderr note.
 func TestClaimHandlerBootstrapFailureDegrades(t *testing.T) {
-	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://localhost:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://user:canary-secret@otlp-canary.invalid:4317")
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "bogus-protocol")
 	server := stdioServer(t)
 	t.Cleanup(server.Close)
@@ -243,5 +362,22 @@ func TestClaimHandlerBootstrapFailureDegrades(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "telemetry bootstrap unavailable") {
 		t.Errorf("stderr = %q, want the bounded degrade note", stderr.String())
+	}
+	for _, canary := range []string{"canary-secret", "otlp-canary", "user:", "OTEL_EXPORTER_OTLP_ENDPOINT", "bogus-protocol", "stdio-minted-token", "example-org/example-repo"} {
+		if strings.Contains(stderr.String(), canary) {
+			t.Errorf("stderr carries canary %q:\n%s", canary, stderr.String())
+		}
+	}
+	// The degrade note is canonical JSON, not a formatted error string.
+	noteFound := false
+	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) == nil && record["message"] != nil &&
+			strings.Contains(line, "telemetry bootstrap unavailable") {
+			noteFound = true
+		}
+	}
+	if !noteFound {
+		t.Errorf("stderr carries no JSON degrade note:\n%s", stderr.String())
 	}
 }

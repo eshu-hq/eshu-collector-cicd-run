@@ -38,7 +38,8 @@ func NewInstruments(meter metric.Meter) *Instruments {
 	}
 	inst := &Instruments{}
 	if histogram, err := meter.Float64Histogram(MetricFetchDuration,
-		metric.WithUnit("s")); err == nil {
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)); err == nil {
 		inst.fetchDuration = histogram
 	}
 	if counter, err := meter.Int64Counter(MetricProviderRequests); err == nil {
@@ -56,6 +57,21 @@ func NewInstruments(meter metric.Meter) *Instruments {
 	return inst
 }
 
+// ProviderLabel maps a provider onto the closed metric-label set:
+// only the two known providers keep their names, and every other
+// (untrusted) value clamps to "unknown" so operator- or
+// payload-supplied strings never become label values.
+func ProviderLabel(p Provider) string {
+	switch p {
+	case ProviderGitHubActions:
+		return "github_actions"
+	case ProviderGitLabCI:
+		return "gitlab_ci"
+	default:
+		return "unknown"
+	}
+}
+
 // RecordFetchDuration records one provider fetch onto the duration
 // histogram, labelled by provider only.
 func (i *Instruments) RecordFetchDuration(ctx context.Context, provider Provider, seconds float64) {
@@ -63,7 +79,7 @@ func (i *Instruments) RecordFetchDuration(ctx context.Context, provider Provider
 		return
 	}
 	i.fetchDuration.Record(ctx, seconds, metric.WithAttributes(
-		attribute.String(LabelProvider, string(provider))))
+		attribute.String(LabelProvider, ProviderLabel(provider))))
 }
 
 // RecordProviderRequest counts one provider HTTP response under its
@@ -73,7 +89,7 @@ func (i *Instruments) RecordProviderRequest(ctx context.Context, provider Provid
 		return
 	}
 	i.providerRequests.Add(ctx, 1, metric.WithAttributes(
-		attribute.String(LabelProvider, string(provider)),
+		attribute.String(LabelProvider, ProviderLabel(provider)),
 		attribute.String(LabelStatusClass, ClassifyProviderStatusCode(statusCode, authMode))))
 }
 
@@ -92,18 +108,18 @@ func (i *Instruments) RecordResult(ctx context.Context, provider Provider, windo
 		for _, kind := range EmittedKinds() {
 			if counts[kind] > 0 {
 				i.factsEmitted.Add(ctx, counts[kind], metric.WithAttributes(
-					attribute.String(LabelProvider, string(provider)),
+					attribute.String(LabelProvider, ProviderLabel(provider)),
 					attribute.String(LabelFactKind, kind)))
 			}
 		}
 	}
 	if window.RateLimited && i.rateLimited != nil {
 		i.rateLimited.Add(ctx, 1, metric.WithAttributes(
-			attribute.String(LabelProvider, string(provider))))
+			attribute.String(LabelProvider, ProviderLabel(provider))))
 	}
 	if result.State == collector.ResultPartial && i.partialGenerations != nil {
 		i.partialGenerations.Add(ctx, 1, metric.WithAttributes(
-			attribute.String(LabelProvider, string(provider)),
+			attribute.String(LabelProvider, ProviderLabel(provider)),
 			attribute.String(LabelReason, PartialReason(window))))
 	}
 }

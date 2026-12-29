@@ -26,15 +26,15 @@ const (
 	MetricProviderRequests = "eshu_dp_ci_cd_run_provider_requests_total"
 	// MetricFactsEmitted counts emitted facts.
 	MetricFactsEmitted = "eshu_dp_ci_cd_run_facts_emitted_total"
-	// MetricRateLimited counts rate-limited provider responses.
+	// MetricRateLimited counts claims whose window hit provider throttling.
 	MetricRateLimited = "eshu_dp_ci_cd_run_rate_limited_total"
 	// MetricPartialGenerations counts partial generations by reason.
 	MetricPartialGenerations = "eshu_dp_ci_cd_run_partial_generations_total"
 )
 
 // Metric label names. Provider values are "github_actions" |
-// "gitlab_ci"; status_class and fact_kind carry only the bounded
-// vocabularies locked by this package.
+// "gitlab_ci" | "unknown" (see ProviderLabel); status_class and
+// fact_kind carry only the bounded vocabularies locked by this package.
 const (
 	// LabelProvider is the provider dimension.
 	LabelProvider = "provider"

@@ -27,7 +27,7 @@ All metrics carry the manifest prefix `eshu_dp_ci_cd_run_` (see `telemetry.metri
 
 Label values are bounded vocabularies, never operator- or provider-supplied strings:
 
-- `provider` is `github_actions` or `gitlab_ci`.
+- `provider` is `github_actions` or `gitlab_ci`; any other provider value clamps to `unknown` so untrusted strings never become label values.
 - `status_class` is `success` (2xx), `rate_limited` (429), `auth_error` (direct-App 401/403/404), `auth_denied` (host-token 401), or `error` (everything else). Transport failures with no response are not counted here; the claim-level retryable outcome is their signal.
 - `fact_kind` is one of the nine kinds in the [fact kinds reference](facts.md).
 - `reason` is `runs_truncated`, `jobs_truncated`, `artifacts_truncated`, or `provider_warning`.
@@ -58,7 +58,7 @@ Every emitted `Status` records `source_latency_ms`: the measured wall-clock late
 
 Diagnostics are canonical JSON log records on **stderr**. Stdout carries exactly one JSON `collector.Result` document and nothing else, so logging can never corrupt the wire protocol.
 
-Each record carries the unified keys: `timestamp` (RFC 3339 UTC), `severity_text`, `message`, `service_name` (`eshu-collector-cicd-run`), `service_namespace`, `component`, and `runtime_role`. When a span is active, the record also carries `trace_id` and `span_id` so a log line correlates with the host trace. A failed claim writes one bounded `collector claim failed` record naming the claim work item, the scope, and the failure class text. Successful claims write no claim record.
+Each record carries the unified keys: `timestamp` (RFC 3339 UTC), `severity_text`, `message`, `service_name` (`eshu-collector-cicd-run`), `service_namespace`, `component`, and `runtime_role`. When a span is active, the record also carries `trace_id` and `span_id` so a log line correlates with the host trace. A failed claim writes one bounded `collector claim failed` record naming only the claim work item, the bounded `failure_class`, and the `result` state (`terminal` or `retryable`). It never carries the scope id or raw error text. Successful claims write no claim record.
 
 ## Environment variables
 
@@ -76,7 +76,7 @@ Activation and credential environment variables are separate; see the [configura
 Telemetry follows the same redaction boundary as fact emission:
 
 - Metric labels and span attributes take values only from the bounded vocabularies above. Instance IDs, repository names, target URLs, token values, and raw API payloads never appear in them.
-- Log records name config keys, claim identity (work item and scope), and failure classes only. They never quote request config values, credentials, or provider response bodies, and provider error paths drop response bodies for the same reason.
+- Log records name the claim work item and bounded failure classes only. They never quote scope ids, raw error text, request config values, credentials, target URLs, or provider response bodies, and provider error paths drop response bodies for the same reason.
 - `Result.Telemetry` contains metric names, units, bounded labels, and numeric deltas only — no free text crosses that seam.
 
 A claim that cannot be served still degrades honestly: telemetry trouble is reported on stderr, and the result on stdout stays a truthful complete, partial, unchanged, retryable, or terminal outcome rather than a silent success.

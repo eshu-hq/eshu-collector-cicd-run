@@ -4,6 +4,7 @@
 package producer
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -120,5 +121,12 @@ func TestLatencyMSCoercion(t *testing.T) {
 	}
 	if got := LatencyMS(999 * time.Microsecond); got != 0 {
 		t.Errorf("LatencyMS(sub-ms) = %d, want whole-millisecond truncation to 0", got)
+	}
+	wantMax := int(time.Duration(math.MaxInt64) / time.Millisecond)
+	if wantMax > math.MaxInt {
+		wantMax = math.MaxInt
+	}
+	if got := LatencyMS(time.Duration(math.MaxInt64)); got != wantMax || got < 0 {
+		t.Errorf("LatencyMS(max) = %d, want clamped %d", got, wantMax)
 	}
 }

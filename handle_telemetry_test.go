@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	sdkotel "github.com/eshu-hq/eshu-sdk/otel"
 	"github.com/eshu-hq/eshu-sdk/runtimecontract/telemetrycontract"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -112,6 +114,9 @@ func TestHandleEmitsLiveTelemetry(t *testing.T) {
 	if fetch.Parent().SpanID() != observe.SpanContext().SpanID() {
 		t.Errorf("fetch parent = %v, want the observe span", fetch.Parent())
 	}
+	if observe.Status().Code != codes.Unset || fetch.Status().Code != codes.Unset {
+		t.Errorf("span statuses = observe:%v fetch:%v, want Unset on success", observe.Status().Code, fetch.Status().Code)
+	}
 
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(context.Background(), &rm); err != nil {
@@ -135,9 +140,13 @@ func TestHandleEmitsLiveTelemetry(t *testing.T) {
 		t.Errorf("facts_emitted{ci.run} = %v, want 1", got)
 	}
 	foundHistogram := false
+	wantBounds := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 	for _, histogram := range telemetry.Histograms {
 		if histogram.Name == producer.MetricFetchDuration && histogram.Count == 1 && histogram.Sum > 0 {
 			foundHistogram = true
+			if !slices.Equal(histogram.Bounds, wantBounds) {
+				t.Errorf("fetch duration Bounds = %v, want %v", histogram.Bounds, wantBounds)
+			}
 		}
 	}
 	if !foundHistogram {
@@ -156,9 +165,12 @@ func TestHandleFailureLogsCanonicalJSON(t *testing.T) {
 		t.Fatalf("NewBootstrap() error = %v, want nil", err)
 	}
 	var logBuffer bytes.Buffer
+	recorder := tracetest.NewSpanRecorder()
+	tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	handler := Handler{
 		Getenv: func(string) string { return "" },
 		Logger: telemetrycontract.NewLoggerWithWriter(bootstrap, "collector", "collector", &logBuffer),
+		Tracer: tracerProvider.Tracer("test"),
 	}
 	result, err := handler.Handle(context.Background(), handlerRequest(handlerClaim(), nil))
 	if err != nil {
@@ -171,21 +183,39 @@ func TestHandleFailureLogsCanonicalJSON(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(logBuffer.Bytes()), &record); err != nil {
 		t.Fatalf("log line is not JSON: %v\n%s", err, logBuffer.String())
 	}
-	for _, key := range []string{"timestamp", "severity_text", "message", "service_name", "component", "runtime_role", "claim", "scope"} {
+	for _, key := range []string{"timestamp", "severity_text", "message", "service_name", "component", "runtime_role", "claim", "failure_class", "result"} {
 		if _, ok := record[key]; !ok {
 			t.Errorf("log record missing canonical key %q: %v", key, record)
+		}
+	}
+	for _, key := range []string{"scope", "error"} {
+		if _, ok := record[key]; ok {
+			t.Errorf("log record carries unbounded key %q: %v", key, record)
 		}
 	}
 	if record["message"] != "collector claim failed" {
 		t.Errorf("message = %v, want the bounded failure diagnostic", record["message"])
 	}
-	if strings.Contains(logBuffer.String(), "token-for-tests-only") {
-		t.Error("log record carries credential material")
+	if record["failure_class"] != producer.InvalidConfigClass(producer.ReasonActivation) {
+		t.Errorf("failure_class = %v, want %q", record["failure_class"], producer.InvalidConfigClass(producer.ReasonActivation))
+	}
+	if record["result"] != string(sdk.ResultTerminal) {
+		t.Errorf("result = %v, want %q", record["result"], sdk.ResultTerminal)
+	}
+	for _, canary := range []string{"token-for-tests-only", "example-org/example-repo", handlerClaim().Scope.ID} {
+		if strings.Contains(logBuffer.String(), canary) {
+			t.Errorf("log record carries canary %q", canary)
+		}
+	}
+	spans := recorder.Ended()
+	if len(spans) != 1 || spans[0].Name() != producer.SpanObserve || spans[0].Status().Code != codes.Error {
+		t.Errorf("spans = %v, want one observe span with Error status", spans)
 	}
 }
 
 // TestHandleFetchFailureStampsLatency proves a failed fetch still
-// stamps its measured latency onto the retryable status.
+// stamps its measured latency onto the retryable status, marks both
+// spans Error, and logs only bounded fields with the retryable result.
 func TestHandleFetchFailureStampsLatency(t *testing.T) {
 	t.Parallel()
 
@@ -195,7 +225,12 @@ func TestHandleFetchFailureStampsLatency(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
+	recorder := tracetest.NewSpanRecorder()
+	tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	var logBuffer bytes.Buffer
 	handler := testHandler(handlerEnv(server.URL), server)
+	handler.Tracer = tracerProvider.Tracer("test")
+	handler.Log = &logBuffer
 	result, err := handler.Handle(context.Background(), handlerRequest(handlerClaim(), nil))
 	if err != nil {
 		t.Fatalf("Handle() error = %v, want nil", err)
@@ -205,5 +240,30 @@ func TestHandleFetchFailureStampsLatency(t *testing.T) {
 	}
 	if len(result.Statuses) != 1 || result.Statuses[0].SourceLatencyMS < 10 {
 		t.Errorf("Statuses = %+v, want the failed fetch stamped as >=10ms latency", result.Statuses)
+	}
+	for _, span := range recorder.Ended() {
+		if span.Status().Code != codes.Error {
+			t.Errorf("span %s status = %v, want Error on fetch failure", span.Name(), span.Status().Code)
+		}
+	}
+	if len(recorder.Ended()) != 2 {
+		t.Errorf("ended spans = %d, want observe and fetch", len(recorder.Ended()))
+	}
+	var record map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuffer.Bytes()), &record); err != nil {
+		t.Fatalf("fallback log line is not JSON: %v\n%s", err, logBuffer.String())
+	}
+	if record["result"] != string(sdk.ResultRetryable) || record["failure_class"] != "transient_transport" {
+		t.Errorf("log record = %v, want retryable/transient_transport", record)
+	}
+	for _, key := range []string{"scope", "error"} {
+		if _, ok := record[key]; ok {
+			t.Errorf("log record carries unbounded key %q", key)
+		}
+	}
+	for _, canary := range []string{server.URL, "example-org/example-repo", "actions/runs", "token-for-tests-only"} {
+		if strings.Contains(logBuffer.String(), canary) {
+			t.Errorf("log record carries canary %q:\n%s", canary, logBuffer.String())
+		}
 	}
 }

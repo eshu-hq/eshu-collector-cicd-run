@@ -5,9 +5,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 
@@ -118,10 +120,10 @@ func claimHandler(stderr io.Writer, getenv func(string) string, httpClient *http
 			LogWriter:      stderr,
 		}, req)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "collector: telemetry bootstrap unavailable: %v\n", err)
+			writeBootstrapDegradeNote(stderr)
 			return handler.Handle(ctx, req)
 		}
-		defer func() { _ = runtime.Shutdown(ctx) }()
+		defer func() { _ = runtime.Shutdown(context.WithoutCancel(tracedCtx)) }()
 		if telemetryHook != nil {
 			telemetryHook(runtime)
 		}
@@ -132,9 +134,62 @@ func claimHandler(stderr io.Writer, getenv func(string) string, httpClient *http
 		if err != nil {
 			return result, err
 		}
-		if telemetry, collectErr := runtime.CollectTelemetry(tracedCtx); collectErr == nil && telemetry != nil {
+		telemetry, collectErr := runtime.CollectTelemetry(context.WithoutCancel(tracedCtx))
+		if collectErr != nil {
+			warnTelemetry(runtime, tracedCtx, "collector telemetry collection failed", "telemetry_collect_failed")
+		} else if telemetry != nil {
 			result.Telemetry = telemetry
+			capBytes := effectiveMaxResultBytes(req)
+			if raw, marshalErr := json.Marshal(result); marshalErr != nil || int64(len(raw)+1) > capBytes {
+				// Facts win over telemetry: drop the relay so the
+				// encoded result stays within the byte budget the
+				// host enforces on stdout.
+				result.Telemetry = nil
+				warnTelemetry(runtime, tracedCtx, "collector telemetry dropped over result budget", "telemetry_result_budget_exceeded")
+			}
 		}
 		return result, nil
 	}
+}
+
+// effectiveMaxResultBytes returns the byte cap the encoded result
+// (plus its trailing newline) must satisfy: the per-claim budget when
+// the request config sets a positive one, never above the process
+// ceiling the command runner enforces.
+func effectiveMaxResultBytes(req sdk.Request) int64 {
+	capBytes := int64(maxResultBytes)
+	if budgets, err := producer.ParseClaimBudgets(req.Config); err == nil &&
+		budgets.MaxResultBytes > 0 && budgets.MaxResultBytes < capBytes {
+		capBytes = budgets.MaxResultBytes
+	}
+	return capBytes
+}
+
+// warnTelemetry logs one bounded telemetry warning through the
+// runtime logger (stderr). Only the static message and a closed-set
+// failure class cross this seam; raw errors can quote endpoint and
+// transport detail and never appear.
+func warnTelemetry(runtime *sdkotel.CollectorRuntime, tracedCtx context.Context, message, failureClass string) {
+	if runtime == nil || runtime.Logger == nil {
+		return
+	}
+	runtime.Logger.WarnContext(context.WithoutCancel(tracedCtx), message,
+		slog.String("failure_class", failureClass))
+}
+
+// writeBootstrapDegradeNote writes the static bounded degrade note as
+// one canonical JSON record on stderr. The bootstrap error itself is
+// never interpolated: OTLP configuration errors quote the raw
+// OTEL_EXPORTER_OTLP_ENDPOINT value, which can carry credentials.
+func writeBootstrapDegradeNote(stderr io.Writer) {
+	line, err := json.Marshal(map[string]string{
+		"failure_class": "telemetry_bootstrap_unavailable",
+		"message":       "collector: telemetry bootstrap unavailable",
+		"service_name":  serviceName,
+		"severity_text": "WARN",
+	})
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "%s\n", line)
 }

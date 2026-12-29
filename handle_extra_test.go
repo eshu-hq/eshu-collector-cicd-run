@@ -5,12 +5,12 @@ package collector
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
 )
 
 // TestFetchWindowGitLabUsesGitLabClient proves the GitLab dispatch arm:
@@ -57,5 +57,5 @@ func TestLogFailureNilLogIsSilent(t *testing.T) {
 	t.Parallel()
 
 	var handler Handler
-	handler.logFailure(context.Background(), handlerClaim(), errors.New("boom"))
+	handler.logFailure(context.Background(), handlerClaim(), sdk.ResultTerminal, producer.InvalidConfigClass(producer.ReasonActivation))
 }
