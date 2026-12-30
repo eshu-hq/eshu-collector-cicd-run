@@ -18,7 +18,8 @@ Do not open a public GitHub issue for security problems.
 
 ## Security Expectations for `eshu-collector-cicd-run`
 
-- CI/CD provider tokens are accepted only via stdin `Request.Config` and
-  never passed on argv or logged.
+- Provider tokens are referenced by `*_env` names (or minted per claim by
+  the host under `host_minted` mode), never passed inline or on argv, and
+  never logged.
 - Credential values are never echoed in errors, logs, or status output.
 - Never commit credentials, tokens, or private keys to the repository or tests.
