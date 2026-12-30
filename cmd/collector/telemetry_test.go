@@ -273,9 +273,15 @@ func TestClaimHandlerDropsTelemetryOverResultBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capBytes := int64(len(rawWithout) + 1 + 16)
-	if int64(len(rawWith)+1) <= capBytes {
-		t.Fatalf("probe sizes with=%d without=%d cannot exercise the cap", len(rawWith), len(rawWithout))
+	// Place the cap at the midpoint between the facts-only and telemetry-bearing
+	// probe sizes so RFC3339Nano trailing-zero length jitter across timestamps
+	// cannot push a valid facts-only response over the budget while still
+	// guaranteeing the telemetry-bearing response exceeds it.
+	withBytes := int64(len(rawWith) + 1)
+	withoutBytes := int64(len(rawWithout) + 1)
+	capBytes := withoutBytes + (withBytes-withoutBytes)/2
+	if capBytes <= withoutBytes+64 || withBytes <= capBytes {
+		t.Fatalf("probe sizes with=%d without=%d (cap=%d) cannot reliably exercise the cap", len(rawWith), len(rawWithout), capBytes)
 	}
 	req := telemetryRequest("")
 	req.Config["max_result_bytes"] = capBytes
