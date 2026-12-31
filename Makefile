@@ -1,5 +1,6 @@
-# Local parity for the CI lanes lint/test/race. CI adds shell, image,
-# boundary, govulncheck, gosec, and actionlint; see .github/workflows/ci.yml.
+# Local parity for the CI lanes lint/test/race. CI adds conformance, shell,
+# image, boundary, govulncheck, gosec, actionlint, docs-check, and
+# public-hygiene; see .github/workflows/ci.yml.
 # Needs: go (version in go.mod), golangci-lint v2.13.0 (same binary Eshu
 # uses), git (for the 500-line cap file list).
 
