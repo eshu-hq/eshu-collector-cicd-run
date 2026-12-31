@@ -69,7 +69,12 @@ Start at the [documentation index](docs/README.md) if you'd like a map, or jump 
 
 ## Development
 
-Run `make ci` and you're running the same lint, test, and race checks that CI runs.
+Run `make ci` to run the same lint, unit test, race detector, and coverage checks that CI runs (including the offline producer-fixture conformance test). To run the offline conformance check on its own:
+
+```bash
+go test -v -count=1 -run TestProducerFixtureConformance ./...
+```
+
 To exercise one claim locally from a file, export `GITHUB_TOKEN`, set a future RFC 3339 `deadline`, and pass a full `collector-sdk/v1alpha1` request JSON on stdin:
 
 ```bash

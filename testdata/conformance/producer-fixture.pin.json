@@ -1,0 +1,16 @@
+{
+  "schema_version": "eshu.collector.producer_fixture_pin.v1",
+  "fixture_path": "testdata/conformance/producer-fixture.json",
+  "sha256": "a0523294998fb8fbc556a73cdd1303734579997a3f722735d4450e94830fc62d",
+  "fact_count": 8,
+  "fact_kinds": [
+    "ci.artifact",
+    "ci.deployment_event",
+    "ci.environment_observation",
+    "ci.job",
+    "ci.pipeline_definition",
+    "ci.run",
+    "ci.step",
+    "ci.trigger_edge"
+  ]
+}

@@ -1,0 +1,282 @@
+{
+  "claim": {
+    "attempt": 1,
+    "collector_kind": "ci_cd_run",
+    "component_id": "dev.eshu.collector.cicd-run",
+    "config_handle": "component-config:cicd-run",
+    "deadline": "2035-01-01T00:00:00Z",
+    "fencing_token": "fence-1",
+    "generation_id": "canonical-generation-a8571e96a9754202",
+    "instance_id": "cicd-run-primary",
+    "scope": {
+      "id": "ci-cd:github-actions:example-org/example-repo",
+      "kind": "ci_cd_run_scope"
+    },
+    "source_run_id": "123456",
+    "source_system": "ci_cd_run",
+    "work_item_id": "work-conformance-1"
+  },
+  "facts": [
+    {
+      "kind": "ci.artifact",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "artifact_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "artifact_id": "3001",
+        "artifact_name": "app-linux-amd64",
+        "artifact_type": "binary",
+        "collector_instance_id": "cicd-run-primary",
+        "correlation_anchors": [
+          "123456",
+          "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        ],
+        "created_at": "2026-10-27T00:03:00Z",
+        "download_url": "https://cicd.example.test/repos/example-org/example-repo/actions/artifacts/3001/zip",
+        "expired": false,
+        "expires_at": "2026-11-26T00:03:00Z",
+        "provider": "github_actions",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "size_bytes": 4096
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "a400df9e39793a3d211f853b7abb396c8fee2962c707adde65e2938272e047a7",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "3001",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "a400df9e39793a3d211f853b7abb396c8fee2962c707adde65e2938272e047a7"
+    },
+    {
+      "kind": "ci.deployment_event",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "cicd-run-primary",
+        "created_at": "2026-10-27T00:04:30Z",
+        "deployment_id": "4001",
+        "description": "Deployment succeeded",
+        "environment": "production",
+        "environment_url": "https://app.example.test",
+        "log_url": "https://cicd.example.test/example-org/example-repo/actions/runs/123456",
+        "original_environment": "production",
+        "production_environment": true,
+        "provider": "github_actions",
+        "provider_repository_id": "cicd.example.test/example-org/example-repo",
+        "ref": "main",
+        "repository_id": "repository:r_ad0d21a3",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "state": "success",
+        "status_id": "5001",
+        "task": "deploy",
+        "transient_environment": false,
+        "updated_at": "2026-10-27T00:04:30Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "ca87214d611334a9116fae424d5cf709cc13845613562cc49108c54e9978bb45",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "4001:5001",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "ca87214d611334a9116fae424d5cf709cc13845613562cc49108c54e9978bb45"
+    },
+    {
+      "kind": "ci.environment_observation",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "cicd-run-primary",
+        "deployment_status": "success",
+        "environment": "production",
+        "job_id": "2001",
+        "provider": "github_actions",
+        "run_attempt": "1",
+        "run_id": "123456"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "90bbdb58b57eeadc10449172513528a9dce0840916cfdeeaac3c60967b9b14b5",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "2001:production",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "90bbdb58b57eeadc10449172513528a9dce0840916cfdeeaac3c60967b9b14b5"
+    },
+    {
+      "kind": "ci.job",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "cicd-run-primary",
+        "completed_at": "2026-10-27T00:04:00Z",
+        "job_id": "2001",
+        "job_name": "build-and-deploy",
+        "provider": "github_actions",
+        "result": "success",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "runner_labels": [
+          "ubuntu-latest"
+        ],
+        "started_at": "2026-10-27T00:01:00Z",
+        "status": "completed"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "f8a037ed522f13bd23174821a58e8322eb43149d2af68f44577c1c2684788dc8",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "2001",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "f8a037ed522f13bd23174821a58e8322eb43149d2af68f44577c1c2684788dc8"
+    },
+    {
+      "kind": "ci.pipeline_definition",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "cicd-run-primary",
+        "definition_kind": "workflow",
+        "provider": "github_actions",
+        "provider_repository_id": "cicd.example.test/example-org/example-repo",
+        "repository_id": "repository:r_ad0d21a3",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "trigger": "workflow_run",
+        "workflow_id": "42",
+        "workflow_name": "CI",
+        "workflow_path": ".github/workflows/ci.yml",
+        "workflow_state": ""
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "669a24994de2550c3c856c92eedea752d96a9875a6b42e90924596c4f20f536e",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "42",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "669a24994de2550c3c856c92eedea752d96a9875a6b42e90924596c4f20f536e"
+    },
+    {
+      "kind": "ci.run",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "actor": "octocat",
+        "branch": "main",
+        "collector_instance_id": "cicd-run-primary",
+        "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+        "correlation_anchors": [
+          "repository:r_ad0d21a3",
+          "0123456789abcdef0123456789abcdef01234567",
+          "123456"
+        ],
+        "event": "workflow_run",
+        "provider": "github_actions",
+        "provider_repository_id": "cicd.example.test/example-org/example-repo",
+        "repository_id": "repository:r_ad0d21a3",
+        "repository_url": "https://cicd.example.test/example-org/example-repo",
+        "result": "success",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "run_number": "42",
+        "started_at": "2026-10-27T00:00:00Z",
+        "status": "completed",
+        "updated_at": "2026-10-27T00:05:00Z",
+        "url": "https://cicd.example.test/example-org/example-repo/actions/runs/123456",
+        "workflow_id": "42",
+        "workflow_name": "CI",
+        "workflow_path": ".github/workflows/ci.yml"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "439044d2d02007495126a1d37d032d75d7efe3247fb453ff7bf7a9a1d03e225c",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "123456",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "439044d2d02007495126a1d37d032d75d7efe3247fb453ff7bf7a9a1d03e225c"
+    },
+    {
+      "kind": "ci.step",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "action_ref": "actions/checkout@v4",
+        "collector_instance_id": "cicd-run-primary",
+        "completed_at": "2026-10-27T00:01:20Z",
+        "job_id": "2001",
+        "provider": "github_actions",
+        "result": "success",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "started_at": "2026-10-27T00:01:05Z",
+        "status": "completed",
+        "step_name": "actions/checkout@v4",
+        "step_number": "1"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "f41b4a919152c90beed65b84f146187ab059029e695b379c7502811b4f631809",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "2001:1",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "f41b4a919152c90beed65b84f146187ab059029e695b379c7502811b4f631809"
+    },
+    {
+      "kind": "ci.trigger_edge",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "cicd-run-primary",
+        "provider": "github_actions",
+        "run_attempt": "1",
+        "run_id": "123456",
+        "source_provider": "github_actions",
+        "source_run_id": "123400",
+        "trigger_kind": "workflow_run"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cd0beafb31521488422ebb4507b8f37eb8f757f1cbe53d8b1e4323b9ab2f7267",
+        "generation_id": "canonical-generation-a8571e96a9754202",
+        "record_id": "123400",
+        "scope_id": "ci-cd:github-actions:example-org/example-repo",
+        "source_system": "ci_cd_run",
+        "uri": "https://cicd.example.test/example-org/example-repo"
+      },
+      "stable_key": "cd0beafb31521488422ebb4507b8f37eb8f757f1cbe53d8b1e4323b9ab2f7267"
+    }
+  ],
+  "generation": {
+    "freshness_hint": "b5db25bb274f4959be603d9f5260f2770b8313489ddf33d170b93c22a081f37b",
+    "id": "canonical-generation-a8571e96a9754202",
+    "observed_at": "2000-01-01T00:00:00Z"
+  },
+  "protocol_version": "collector-sdk/v1alpha1",
+  "state": "complete",
+  "statuses": [
+    {
+      "class": "complete",
+      "fact_count": 8
+    }
+  ]
+}
