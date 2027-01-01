@@ -6,11 +6,16 @@ package collector
 import (
 	"os"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
+	"github.com/eshu-hq/eshu-sdk/collector/conformance"
+	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 	"gopkg.in/yaml.v3"
 )
+
+var digestPattern = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
 
 // componentManifest mirrors the structural fields of manifest.yaml the
 // satellite contract depends on: identity, version, runtime, artifacts,
@@ -44,6 +49,11 @@ type componentManifest struct {
 			SchemaVersions   []string `yaml:"schemaVersions"`
 			SourceConfidence []string `yaml:"sourceConfidence"`
 		} `yaml:"emittedFacts"`
+		ConsumerContracts struct {
+			Reducer struct {
+				Phases []string `yaml:"phases"`
+			} `yaml:"reducer"`
+		} `yaml:"consumerContracts"`
 		Telemetry struct {
 			MetricsPrefix string `yaml:"metricsPrefix"`
 		} `yaml:"telemetry"`
@@ -60,6 +70,18 @@ func loadManifest(t *testing.T) componentManifest {
 	var manifest componentManifest
 	if err := yaml.Unmarshal(raw, &manifest); err != nil {
 		t.Fatalf("manifest.yaml: %v", err)
+	}
+	var sdkManifest conformance.Manifest
+	if err := yaml.Unmarshal(raw, &sdkManifest); err != nil {
+		t.Fatalf("manifest.yaml into conformance.Manifest: %v", err)
+	}
+	if !reflect.DeepEqual(sdkManifest.Spec.ConsumerContracts.Reducer.Phases, manifest.Spec.ConsumerContracts.Reducer.Phases) {
+		t.Fatalf("SDK conformance.Manifest phases = %v, local mirror = %v",
+			sdkManifest.Spec.ConsumerContracts.Reducer.Phases, manifest.Spec.ConsumerContracts.Reducer.Phases)
+	}
+	if sdkManifest.Spec.CompatibleCore != manifest.Spec.CompatibleCore {
+		t.Fatalf("SDK conformance.Manifest compatibleCore = %q, local mirror = %q",
+			sdkManifest.Spec.CompatibleCore, manifest.Spec.CompatibleCore)
 	}
 	return manifest
 }
@@ -93,14 +115,26 @@ func TestManifestMatchesProducerContract(t *testing.T) {
 	if manifest.Spec.Runtime.Adapter != "process" {
 		t.Errorf("adapter = %q, want process", manifest.Spec.Runtime.Adapter)
 	}
+	if manifest.Spec.CompatibleCore != ">=0.1.1 <0.2.0" {
+		t.Errorf("compatibleCore = %q, want %q", manifest.Spec.CompatibleCore, ">=0.1.1 <0.2.0")
+	}
 	if manifest.Spec.Telemetry.MetricsPrefix != MetricsPrefix {
 		t.Errorf("metricsPrefix = %q, want %q", manifest.Spec.Telemetry.MetricsPrefix, MetricsPrefix)
 	}
 	if len(manifest.Spec.Artifacts) == 0 {
 		t.Error("manifest declares no artifacts")
 	}
+	for _, artifact := range manifest.Spec.Artifacts {
+		if !digestPattern.MatchString(artifact.Image) {
+			t.Errorf("artifact image %q is not digest-pinned with @sha256:[0-9a-f]{64}", artifact.Image)
+		}
+	}
+	phases := manifest.Spec.ConsumerContracts.Reducer.Phases
+	if len(phases) != 1 || phases[0] != "ci_cd_run_correlation" {
+		t.Errorf("reducer phases = %v, want [ci_cd_run_correlation]", phases)
+	}
 	// schemalessKinds are registry-declared ci kinds with no shipped
-	// fixture-pack schema. They must declare no
+	// fixture-pack schema in factschema v0.4.0. They must declare no
 	// payloadSchemaRef: the field is omitempty by design and empty means
 	// "registry kind with no payload schema" in every consumer. Every
 	// other emitted kind must reference its own fixture-pack schema key.
@@ -108,6 +142,11 @@ func TestManifestMatchesProducerContract(t *testing.T) {
 		"ci.pipeline_definition": true,
 		"ci.job":                 true,
 		"ci.warning":             true,
+	}
+	for kind := range schemalessKinds {
+		if _, hasSchema := fixturepack.SchemaFor(kind); hasSchema {
+			t.Errorf("kind %q now ships a fixturepack schema; add payloadSchemaRef", kind)
+		}
 	}
 	var kinds []string
 	for _, family := range manifest.Spec.EmittedFacts {

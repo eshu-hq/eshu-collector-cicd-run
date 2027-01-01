@@ -4,9 +4,9 @@ metadata:
   id: dev.eshu.collector.cicd-run
   name: CI/CD run collector
   publisher: eshu-hq
-  version: 0.2.0
+  version: 0.2.1
 spec:
-  compatibleCore: ">=0.0.5 <0.2.0"
+  compatibleCore: ">=0.1.1 <0.2.0"
   componentType: collector
   collectorKinds:
     - ci_cd_run
@@ -68,6 +68,10 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
+  consumerContracts:
+    reducer:
+      phases:
+        - ci_cd_run_correlation
   telemetry:
     # Live: the collector records the eshu_dp_ci_cd_run_* signals per
     # claim and relays them as Result.Telemetry; see
