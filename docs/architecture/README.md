@@ -27,4 +27,4 @@ Exact versions from `go.mod`. Please don't substitute another SDK line.
 | `github.com/eshu-hq/eshu-sdk/runtimecontract` | `v0.6.1` |
 | `gopkg.in/yaml.v3` | `v3.0.1` |
 
-The component ID is `dev.eshu.collector.cicd-run`, version `0.2.0`, collector kind `ci_cd_run`. It declares support for Eshu core `>=0.0.5 <0.2.0` and speaks `collector-sdk/v1alpha1` over the process adapter, all recorded in [manifest.yaml](../../manifest.yaml). Check that range against your core version before enabling it. A mismatch makes the host refuse the component.
+The component ID is `dev.eshu.collector.cicd-run`, version `0.2.1`, collector kind `ci_cd_run`. It declares support for Eshu core `>=0.1.1 <0.2.0` and speaks `collector-sdk/v1alpha1` over the process adapter, all recorded in [manifest.yaml](../../manifest.yaml). Check that range against your core version before enabling it. A mismatch makes the host refuse the component.

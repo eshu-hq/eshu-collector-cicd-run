@@ -20,7 +20,7 @@ const ProducerID = "dev.eshu.collector.cicd-run"
 // content-digest freshness, canonical repository IDs, bounded pagination,
 // live trigger/environment observations, org discovery, and request config
 // budget enforcement.
-const ProducerVersion = "0.2.0"
+const ProducerVersion = "0.2.1"
 
 // SchemaVersion is the first CI/CD run fact schema. Every emitted kind is
 // versioned at 1.0.0, matching facts.CICDSchemaVersion in the core.
