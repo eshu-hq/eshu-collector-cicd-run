@@ -116,8 +116,8 @@ func TestSeedImageRefFlagWinsOverEnvironment(t *testing.T) {
 	if got, err := run(t, []string{"--image-ref", flagRef}, envRef); err != nil || !strings.Contains(got, flagRef) || strings.Contains(got, envRef) {
 		t.Fatalf("flag and env: err=%v, want the flag to win", err)
 	}
-	if got, err := run(t, nil, ""); err != nil || !strings.Contains(got, strings.Repeat("0", 64)) {
-		t.Fatalf("empty env: err=%v, want the repository placeholder unchanged", err)
+	if got, err := run(t, nil, ""); err != nil || got != string(collector.ManifestYAML) {
+		t.Fatalf("empty env: err=%v, want the embedded manifest unchanged", err)
 	}
 	if _, err := run(t, nil, "  "); err == nil {
 		t.Fatal("a blank but non-empty environment reference must fail, not be ignored")

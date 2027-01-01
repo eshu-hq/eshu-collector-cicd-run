@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
@@ -127,6 +128,9 @@ func TestManifestMatchesProducerContract(t *testing.T) {
 	for _, artifact := range manifest.Spec.Artifacts {
 		if !digestPattern.MatchString(artifact.Image) {
 			t.Errorf("artifact image %q is not digest-pinned with @sha256:[0-9a-f]{64}", artifact.Image)
+		}
+		if strings.HasSuffix(artifact.Image, "@sha256:"+strings.Repeat("0", 64)) {
+			t.Errorf("artifact image %q must not use the all-zero placeholder digest", artifact.Image)
 		}
 	}
 	phases := manifest.Spec.ConsumerContracts.Reducer.Phases

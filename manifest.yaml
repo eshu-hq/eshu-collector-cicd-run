@@ -15,7 +15,7 @@ spec:
     adapter: process
   artifacts:
     - platform: linux/amd64
-      image: ghcr.io/eshu-hq/eshu-collector-cicd-run@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      image: ghcr.io/eshu-hq/eshu-collector-cicd-run@sha256:735bb4bdaffcdd2bab0292b5d86584c7ee032a6414f27809d3b316dafa1491c1
   emittedFacts:
     - kind: ci.pipeline_definition
       schemaVersions:
