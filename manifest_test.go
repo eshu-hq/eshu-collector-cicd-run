@@ -79,6 +79,10 @@ func loadManifest(t *testing.T) componentManifest {
 		t.Fatalf("SDK conformance.Manifest phases = %v, local mirror = %v",
 			sdkManifest.Spec.ConsumerContracts.Reducer.Phases, manifest.Spec.ConsumerContracts.Reducer.Phases)
 	}
+	if sdkManifest.Spec.CompatibleCore != manifest.Spec.CompatibleCore {
+		t.Fatalf("SDK conformance.Manifest compatibleCore = %q, local mirror = %q",
+			sdkManifest.Spec.CompatibleCore, manifest.Spec.CompatibleCore)
+	}
 	return manifest
 }
 
