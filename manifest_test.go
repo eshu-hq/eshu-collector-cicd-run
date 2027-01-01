@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/eshu-hq/eshu-collector-cicd-run/producer"
+	"github.com/eshu-hq/eshu-sdk/collector/conformance"
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 	"gopkg.in/yaml.v3"
 )
@@ -69,6 +70,14 @@ func loadManifest(t *testing.T) componentManifest {
 	var manifest componentManifest
 	if err := yaml.Unmarshal(raw, &manifest); err != nil {
 		t.Fatalf("manifest.yaml: %v", err)
+	}
+	var sdkManifest conformance.Manifest
+	if err := yaml.Unmarshal(raw, &sdkManifest); err != nil {
+		t.Fatalf("manifest.yaml into conformance.Manifest: %v", err)
+	}
+	if !reflect.DeepEqual(sdkManifest.Spec.ConsumerContracts.Reducer.Phases, manifest.Spec.ConsumerContracts.Reducer.Phases) {
+		t.Fatalf("SDK conformance.Manifest phases = %v, local mirror = %v",
+			sdkManifest.Spec.ConsumerContracts.Reducer.Phases, manifest.Spec.ConsumerContracts.Reducer.Phases)
 	}
 	return manifest
 }
