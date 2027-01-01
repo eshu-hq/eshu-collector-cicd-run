@@ -379,7 +379,7 @@ jobs:
     name: docs-check
     permissions:
       contents: read
-    uses: eshu-hq/.github/.github/workflows/docs-check.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
+    uses: eshu-hq/.github/.github/workflows/docs-check.yml@a386ee132ef64a8ee2f46f2043c5886237ee68d8
     with:
       require-readme: true
       require-agents-md: true
@@ -390,7 +390,7 @@ jobs:
     name: public-hygiene
     permissions:
       contents: read
-    uses: eshu-hq/.github/.github/workflows/public-hygiene.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
+    uses: eshu-hq/.github/.github/workflows/public-hygiene.yml@a386ee132ef64a8ee2f46f2043c5886237ee68d8
 
   ci-complete:
     needs: [changes, lint, test, race, conformance, shell, image, boundary, govulncheck, gosec, actionlint, docs-check, public-hygiene]
