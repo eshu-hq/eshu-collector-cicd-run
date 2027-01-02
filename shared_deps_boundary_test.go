@@ -66,17 +66,13 @@ func TestSharedDepsBoundary(t *testing.T) {
 			return walkErr
 		}
 		name := d.Name()
-		if path != modRoot && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
-			if d.IsDir() {
+		if d.IsDir() {
+			if name == ".git" || name == "vendor" || name == "node_modules" || path == filepath.Join(modRoot, "testdata") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() {
-			switch name {
-			case "vendor", "testdata", "node_modules":
-				return filepath.SkipDir
-			}
+		if strings.HasPrefix(name, "._") {
 			return nil
 		}
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
